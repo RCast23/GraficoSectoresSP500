@@ -62,7 +62,7 @@ CSS = """
 .tile .v{font-size:1rem;font-weight:600;text-align:right}
 .bt{display:flex;justify-content:space-between;align-items:center;gap:6px}
 .gp{font-size:.66rem;padding:1px 7px;border-radius:999px;border:1px solid rgba(128,128,128,.45);opacity:.85;white-space:nowrap}
-.spark{width:100%;height:46px;display:block;margin:6px 0 4px}
+.spark{width:100%;height:64px;display:block;margin:6px 0 4px}
 a.tile{display:block;text-decoration:none!important;color:inherit!important}
 a.tile:hover{filter:brightness(1.1)}
 .card{background:rgba(128,128,128,.12);border-radius:10px;padding:10px 12px}
@@ -101,7 +101,7 @@ a.tile:hover{filter:brightness(1.1)}
   .grid.tiles{grid-template-columns:repeat(3,minmax(0,1fr))}
   .grid.cards{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
   .grid.macro{grid-template-columns:repeat(3,minmax(0,1fr))}
-  .spark{height:60px}
+  .spark{height:84px}
   .tile{padding:12px 14px}
   .tile .n{font-size:.95rem}
   .tile .d{font-size:.75rem}
@@ -346,7 +346,7 @@ INFO = {
         ("md", "**Dónde:** *P discrecional* es el precio de cierre del ETF de consumo discrecional y *P básico*, el del ETF de consumo básico. El valor del ratio en sí no importa (depende de los precios de los dos ETFs); lo que importa es su **cambio en el periodo**, que aparece bajo la cifra. A veces gira antes que el mercado, pero no siempre acierta.\n\nSe colorea con el método del mapa de calor: gris si no cambia y verde o rojo más intenso cuanto mayor es el cambio, hasta ±2% (1S), ±4% (1M), ±7% (3M), ±10% (6M), ±12% (YTD) y ±17% (1A). Si el cambio supera un cuarto de ese umbral, el nivel dice *Más apetito por riesgo* (sube) o *Más cautela* (baja)."),
     ],
     "mapa": [
-        ("md", "Cada casilla es un sector del S&P 500 con lo que ha subido o bajado en el periodo elegido. Cada sector se sigue con un ETF de SPDR, un fondo que replica ese sector. **Toca una casilla para abrir el gráfico de velas de ese sector.**\n\n**Cíclico / Defensivo / Otro:** etiqueta de cada casilla según la clasificación simplificada del panel, la misma de la vista de ciclo. Tecnología, comunicaciones, inmobiliario y energía aparecen como *Otro* porque no entran en ninguno de los dos grupos.\n\n**Ver tendencias:** el interruptor cambia las casillas por gráficas pequeñas. Cada línea muestra lo que ha subido o bajado el sector desde el inicio del periodo, empezando en 0 % (línea discontinua), con el S&P 500 en gris como referencia. Todas usan la misma escala vertical para poder compararse; los sectores que casi no se mueven quedan como líneas casi planas. Con *Ver qué pasó después*, la línea continúa más tenue tras la fecha de análisis."),
+        ("md", "Cada casilla es un sector del S&P 500 con lo que ha subido o bajado en el periodo elegido. Cada sector se sigue con un ETF de SPDR, un fondo que replica ese sector. **Toca una casilla para abrir el gráfico de velas de ese sector.**\n\n**Cíclico / Defensivo / Otro:** etiqueta de cada casilla según la clasificación simplificada del panel, la misma de la vista de ciclo. Tecnología, comunicaciones, inmobiliario y energía aparecen como *Otro* porque no entran en ninguno de los dos grupos.\n\n**Ver tendencias:** el interruptor cambia las casillas por gráficas pequeñas. Cada línea muestra lo que ha subido o bajado el sector desde el inicio del periodo, empezando en 0 % (línea discontinua), con el S&P 500 en gris como referencia. Por defecto cada gráfica tiene su propia escala vertical, para ver bien la forma de la tendencia: la altura no es comparable entre sectores y el porcentaje da la magnitud. Con *Misma escala para todos* sí se pueden comparar en altura, pero las de los sectores que casi no se mueven quedan casi planas. Con *Ver qué pasó después*, la línea continúa más tenue tras la fecha de análisis."),
         ("tex", r"\text{Rendimiento} = \left(\frac{P_{\text{final}}}{P_{\text{inicio}}} - 1\right) \times 100"),
         ("md", "**Dónde:**\n- **P final:** último precio disponible en la fecha de análisis.\n- **P inicio:** último cierre en la fecha de inicio del periodo (hace 7 días, 1, 3, 6 o 12 meses; en YTD, el último cierre del año anterior).\n- El × 100 convierte el resultado en %.\n- Los precios están ajustados por dividendos, así que el resultado incluye lo que reparten.\n\n**Color:** el gris es 0%. Cuanto más se aleja de 0, más intenso es el verde (sube) o el rojo (baja), hasta llegar al color máximo en un umbral que depende del periodo."),
         ("tex", r"\text{intensidad} = \min\left(\frac{|\text{rendimiento}|}{\text{umbral}}, 1\right)"),
@@ -645,13 +645,23 @@ def dashboard():
             if len(post):
                 series = {c: v + post[c].tolist() for c, v in series.items()}
                 cut = n_hist - 1
+        same_scale = st.toggle("Misma escala para todos", value=False, key="misma_escala")
         flat = [x for v in series.values() for x in v]
-        lo, hi = min(0.0, min(flat)), max(0.0, max(flat))
-        pad = (hi - lo) * 0.08 or 1.0
-        lo, hi = lo - pad, hi + pad  # misma escala vertical para todos los sectores
+        g_lo, g_hi = min(0.0, min(flat)), max(0.0, max(flat))
+
+        def limits(t: str):
+            if same_scale:
+                lo_, hi_ = g_lo, g_hi
+            else:  # escala propia: sector + S&P 500 (la línea parte de 0, así que el 0 siempre entra)
+                vs = series[t] + series[BENCH]
+                lo_, hi_ = min(vs), max(vs)
+            pad = (hi_ - lo_) * 0.1 or 1.0
+            return lo_ - pad, hi_ + pad
+
         tiles = []
         for t in order:
             col = GREEN_HEX if ret[t] >= 0 else RED_HEX
+            lo, hi = limits(t)
             uri = sparkline_uri(series[t], series[BENCH], lo, hi, col, cut)
             tiles.append(
                 f"<a class='tile' href='{href(t)}' target='_self' style='background:rgba(128,128,128,.12)'>"
@@ -662,10 +672,12 @@ def dashboard():
             )
         st.markdown(grid(tiles, "tiles"), unsafe_allow_html=True)
         tenue = " Tramo tenue: lo ocurrido después de la fecha de análisis." if cut is not None else ""
+        escala = ("Todas comparten la misma escala vertical." if same_scale else
+                  "Cada gráfica tiene su propia escala vertical: compara la forma y mira el porcentaje para la magnitud.")
         st.markdown(
             "<div class='legend'><span style='width:100%'>Cada línea muestra lo que ha subido o bajado el sector "
             "desde el inicio del periodo (empieza en 0 %, línea discontinua). Línea gris: S&amp;P 500. "
-            f"Todas comparten la misma escala vertical.{tenue}</span></div>",
+            f"{escala}{tenue}</span></div>",
             unsafe_allow_html=True,
         )
 
