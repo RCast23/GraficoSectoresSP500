@@ -6,6 +6,7 @@ Herramienta de seguimiento y aprendizaje, no asesoramiento financiero.
 """
 import base64
 import os
+import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -999,6 +1000,9 @@ def resources():
         )
         st.markdown("**Fichas de cada sector en Investing.com**")
         st.markdown("\n".join(f"- [{NAME[t]} ({EN[t]})]({INVESTING[t]})" for t in TICKERS))
+        st.markdown("**Herramientas de prueba**")
+        st.markdown("- [Diagnóstico de datos del IBEX 35](?diag=ibex): comprueba que Yahoo Finance devuelve bien "
+                    "precios, acciones y capital flotante de las 35 empresas.")
         st.markdown("**Conceptos**")
         st.markdown(
             "- **Rendimiento acumulado** (en StockCharts, *PerfChart*): un gráfico con una línea por sector, todas "
@@ -1018,10 +1022,223 @@ def resources():
         )
 
 
+# ---------------------------------------------------------------- diagnóstico IBEX 35
+# ticker de Yahoo, nombre, sector de la clasificación de la Bolsa española, ¿sector por verificar?
+# Lista verificada con dos webs el 20 de noviembre de 2026; la revisión de diciembre puede cambiarla.
+IBEX35 = [
+    ("SAN.MC", "Santander", "Servicios financieros", False),
+    ("BBVA.MC", "BBVA", "Servicios financieros", False),
+    ("CABK.MC", "CaixaBank", "Servicios financieros", False),
+    ("SAB.MC", "Banco Sabadell", "Servicios financieros", False),
+    ("BKT.MC", "Bankinter", "Servicios financieros", False),
+    ("UNI.MC", "Unicaja", "Servicios financieros", False),
+    ("MAP.MC", "Mapfre", "Servicios financieros", False),
+    ("IBE.MC", "Iberdrola", "Petróleo y energía", False),
+    ("REP.MC", "Repsol", "Petróleo y energía", False),
+    ("ELE.MC", "Endesa", "Petróleo y energía", False),
+    ("NTGY.MC", "Naturgy", "Petróleo y energía", False),
+    ("ENG.MC", "Enagás", "Petróleo y energía", False),
+    ("RED.MC", "Redeia", "Petróleo y energía", True),
+    ("ANE.MC", "Acciona Energía", "Petróleo y energía", True),
+    ("SLR.MC", "Solaria", "Petróleo y energía", True),
+    ("ACS.MC", "ACS", "Materiales básicos, industria y construcción", False),
+    ("ANA.MC", "Acciona", "Materiales básicos, industria y construcción", False),
+    ("FER.MC", "Ferrovial", "Materiales básicos, industria y construcción", False),
+    ("SCYR.MC", "Sacyr", "Materiales básicos, industria y construcción", False),
+    ("ACX.MC", "Acerinox", "Materiales básicos, industria y construcción", False),
+    ("MTS.MC", "ArcelorMittal", "Materiales básicos, industria y construcción", False),
+    ("FDR.MC", "Fluidra", "Materiales básicos, industria y construcción", True),
+    ("ITX.MC", "Inditex", "Bienes de consumo", False),
+    ("PUIG.MC", "Puig Brands", "Bienes de consumo", True),
+    ("ROVI.MC", "Rovi", "Bienes de consumo", True),
+    ("GRF.MC", "Grifols", "Bienes de consumo", True),
+    ("AENA.MC", "Aena", "Servicios de consumo", True),
+    ("IAG.MC", "IAG", "Servicios de consumo", True),
+    ("LOG.MC", "Logista", "Servicios de consumo", True),
+    ("TEF.MC", "Telefónica", "Tecnología y telecomunicaciones", False),
+    ("CLNX.MC", "Cellnex", "Tecnología y telecomunicaciones", True),
+    ("AMS.MC", "Amadeus", "Tecnología y telecomunicaciones", False),
+    ("IDR.MC", "Indra", "Tecnología y telecomunicaciones", False),
+    ("COL.MC", "Colonial", "Servicios inmobiliarios", False),
+    ("MRL.MC", "Merlin Properties", "Servicios inmobiliarios", False),
+]
+ALT = {"RED.MC": "REE.MC"}  # ticker alternativo si Yahoo no devuelve el principal
+# Pesos oficiales (%) de las 10 mayores empresas según una ficha de BME (fecha no indicada: solo orientativo)
+OFFICIAL_TOP10 = {"SAN.MC": 14.29, "IBE.MC": 13.59, "ITX.MC": 12.80, "BBVA.MC": 11.03, "CABK.MC": 6.17,
+                  "AMS.MC": 4.89, "FER.MC": 4.41, "AENA.MC": 3.82, "TEF.MC": 3.60, "CLNX.MC": 3.38}
+
+
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def diag_prices() -> pd.DataFrame:
+    tickers = [t for t, *_ in IBEX35] + list(ALT.values()) + ["^IBEX"]
+    # sin ajustar por dividendos, para ser comparable con el IBEX 35 oficial (índice de precios)
+    df = yf.download(tickers, period="2y", auto_adjust=False, progress=False)["Close"]
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    return df.dropna(how="all").ffill()
+
+
+@st.cache_data(ttl=24 * 3600, show_spinner=False)
+def diag_shares(symbols: tuple) -> dict:
+    out = {}
+    for sym in symbols:
+        try:
+            info = yf.Ticker(sym).info or {}
+            out[sym] = {"shares": info.get("sharesOutstanding"), "float": info.get("floatShares")}
+        except Exception as e:
+            out[sym] = {"error": str(e)[:80]}
+        time.sleep(0.15)
+    return out
+
+
+def ibex_weights(data: dict) -> None:
+    """Añade a cada empresa su peso (%) por capitalización bruta (w_raw) y con capital flotante (w_flt)."""
+    for d in data.values():
+        d["cap_raw"] = d["price"] * d["shares"] if d["price"] and d["shares"] else None
+        d["cap_flt"] = d["price"] * d["flt"] if d["price"] and d["flt"] else None
+    for key, out in (("cap_raw", "w_raw"), ("cap_flt", "w_flt")):
+        tot = sum(d[key] for d in data.values() if d[key])
+        for d in data.values():
+            d[out] = d[key] / tot * 100 if d[key] and tot else None
+
+
+def ibex_basket_tests(px: pd.DataFrame, data: dict, ref_col: str = "^IBEX") -> list:
+    """Rentabilidad (%) de la cesta de empresas, ponderada por acciones, frente al índice oficial."""
+    rows = []
+    end = px.index[-1]
+    last_row = px.iloc[-1]
+    for months, label in ((1, "1M"), (3, "3M"), (6, "6M"), (12, "1A")):
+        sub = px.loc[:end - pd.DateOffset(months=months)]
+        if sub.empty:
+            continue
+        base = sub.iloc[-1]
+
+        def basket(key):
+            num = den = 0.0
+            for d in data.values():
+                c, w = d["col"], d[key]
+                if not c or not w or pd.isna(base[c]) or pd.isna(last_row[c]):
+                    continue
+                num += w * last_row[c]
+                den += w * base[c]
+            return (num / den - 1) * 100 if den else None
+
+        simple = [(last_row[d["col"]] / base[d["col"]] - 1) * 100 for d in data.values()
+                  if d["col"] and pd.notna(base[d["col"]]) and pd.notna(last_row[d["col"]])]
+        ref = None
+        if ref_col in px.columns and pd.notna(base[ref_col]) and pd.notna(last_row[ref_col]):
+            ref = (last_row[ref_col] / base[ref_col] - 1) * 100
+        rows.append({"label": label, "ibex": ref, "raw": basket("shares"), "flt": basket("flt"),
+                     "simple": sum(simple) / len(simple) if simple else None})
+    return rows
+
+
+def ibex_diag():
+    if st.button("← Volver al panel"):
+        st.query_params.clear()
+        st.rerun()
+    st.markdown("### Diagnóstico de datos: IBEX 35")
+    st.caption("Comprueba si Yahoo Finance devuelve bien los precios, las acciones y el capital flotante de las 35 "
+               "empresas, y si los pesos calculados se parecen a los oficiales. No cambia nada del panel.")
+    try:
+        with st.spinner("Descargando precios de las 35 empresas…"):
+            px = diag_prices()
+    except Exception as e:
+        st.error(f"No se pudieron descargar los precios: {e}")
+        return
+    with st.spinner("Consultando acciones y capital flotante (puede tardar un minuto)…"):
+        sh = diag_shares(tuple([t for t, *_ in IBEX35] + list(ALT.values())))
+
+    def col_of(t):
+        for c in (t, ALT.get(t)):
+            if c and c in px.columns and px[c].notna().any():
+                return c
+        return None
+
+    def info_of(t):
+        i = sh.get(t, {})
+        if not i.get("shares") and ALT.get(t):
+            i = sh.get(ALT[t], i)
+        return i
+
+    data, rows = {}, []
+    for t, name, sector, dudoso in IBEX35:
+        c = col_of(t)
+        s_ = px[c].dropna() if c else pd.Series(dtype=float)
+        i = info_of(t)
+        shares, flt = i.get("shares"), i.get("float")
+        data[t] = {"name": name, "col": c, "price": float(s_.iloc[-1]) if len(s_) else None,
+                   "shares": shares, "flt": flt}
+        rows.append({
+            "Empresa": name,
+            "Ticker": c or "—",
+            "Sector (BME)": sector + (" (revisar)" if dudoso else ""),
+            "Precios": "OK" if c and len(s_) > 400 else ("pocos datos" if c else "SIN DATOS"),
+            "Último dato": f"{s_.index[-1]:%d/%m/%Y}" if len(s_) else "—",
+            "Acciones (M)": f"{shares / 1e6:,.0f}".replace(",", ".") if shares else "—",
+            "Flotantes (M)": f"{flt / 1e6:,.0f}".replace(",", ".") if flt else "—",
+            "% flotante": f"{flt / shares * 100:.0f}%" if flt and shares else "—",
+        })
+    ibex_weights(data)
+
+    n_px = sum(1 for d in data.values() if d["col"])
+    n_sh = sum(1 for d in data.values() if d["shares"])
+    n_fl = sum(1 for d in data.values() if d["flt"])
+    miss_px = [d["name"] for d in data.values() if not d["col"]]
+    miss_fl = [d["name"] for d in data.values() if not d["flt"]]
+
+    st.markdown("#### 1. Precios, acciones y capital flotante")
+    st.markdown(f"Precios: **{n_px}/35** · acciones: **{n_sh}/35** · capital flotante: **{n_fl}/35**")
+    st.dataframe(pd.DataFrame(rows), hide_index=True)
+
+    st.markdown("#### 2. Pesos calculados frente a los oficiales (top 10)")
+    st.caption("Peso = precio × acciones. 'Bruta' usa todas las acciones; 'flotante' solo las de capital flotante. "
+               "Los pesos oficiales son de una ficha de BME cuya fecha no figura: sirve como orientación.")
+    wrows = []
+    for t, off in OFFICIAL_TOP10.items():
+        d = data.get(t, {})
+        wf, wr = d.get("w_flt"), d.get("w_raw")
+        wrows.append({"Empresa": d.get("name", t), "Oficial BME": f"{off:.1f}%".replace(".", ","),
+                      "Calculado (flotante)": f"{wf:.1f}%".replace(".", ",") if wf else "—",
+                      "Calculado (bruta)": f"{wr:.1f}%".replace(".", ",") if wr else "—"})
+    st.dataframe(pd.DataFrame(wrows), hide_index=True)
+
+    st.markdown("#### 3. Prueba: ¿la cesta se mueve como el IBEX 35 oficial?")
+    st.caption("Rentabilidad sin dividendos de la cesta de las 35 empresas de hoy, con pesos por acciones, frente al "
+               "índice oficial. Si los pesos son buenos, las diferencias deberían ser pequeñas (usa la composición "
+               "actual también para el pasado, así que en 1 año puede haber más desvío).")
+    tests = ibex_basket_tests(px, data)
+    f = lambda v: f"{fmt(v)}%" if v is not None else "—"  # noqa: E731
+    trows = [{"Periodo": r["label"], "IBEX 35": f(r["ibex"]), "Cesta bruta": f(r["raw"]),
+              "Cesta flotante": f(r["flt"]), "Media simple": f(r["simple"]),
+              "Dif. flotante (pp)": fmt(r["flt"] - r["ibex"]) if r["flt"] is not None and r["ibex"] is not None else "—"}
+             for r in tests]
+    st.dataframe(pd.DataFrame(trows), hide_index=True)
+
+    def mad(key):  # diferencia media absoluta con el IBEX en 1, 3 y 6 meses
+        v = [abs(r[key] - r["ibex"]) for r in tests if r["label"] in ("1M", "3M", "6M")
+             and r[key] is not None and r["ibex"] is not None]
+        return sum(v) / len(v) if v else None
+
+    g = lambda v: f"{v:.2f}".replace(".", ",") if v is not None else "—"  # noqa: E731
+    last_date = px.index[-1]
+    top5 = sorted((d for d in data.values() if d["w_flt"]), key=lambda d: d["w_flt"], reverse=True)[:5]
+    resumen = "\n".join([
+        f"Último dato de precios: {last_date:%d/%m/%Y}",
+        f"Precios OK: {n_px}/35. Sin datos: {', '.join(miss_px) or 'ninguno'}",
+        f"Acciones OK: {n_sh}/35. Capital flotante OK: {n_fl}/35. Sin flotante: {', '.join(miss_fl) or 'ninguna'}",
+        f"Dif. media con el IBEX en 1/3/6M (pp): bruta {g(mad('raw'))} | flotante {g(mad('flt'))} | simple {g(mad('simple'))}",
+        "Top 5 por peso con flotante: " + ", ".join(f"{d['name']} {d['w_flt']:.1f}%".replace(".", ",") for d in top5),
+    ])
+    st.markdown("#### Resumen para copiar y pegar en el chat")
+    st.code(resumen, language=None)
+
+
 # ---------------------------------------------------------------- enrutado
 st.markdown(CSS, unsafe_allow_html=True)
 _sector = st.query_params.get("sector")
-if _sector in TICKERS:
+if st.query_params.get("diag") == "ibex":
+    ibex_diag()
+elif _sector in TICKERS:
     detail(_sector)
 else:
     st.markdown("### Sectores del S&P 500")
