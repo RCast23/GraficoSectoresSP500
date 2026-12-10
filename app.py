@@ -51,7 +51,7 @@ GREEN_HEX, RED_HEX = "#639922", "#E24B4A"
 
 CSS = """
 <style>
-.block-container{max-width:1180px;padding-top:2rem}
+.block-container{max-width:1180px;padding-top:4.5rem}
 @media (max-width:640px){.block-container{padding-left:.8rem;padding-right:.8rem}}
 
 /* rejillas: 2 columnas en móvil, más en pantallas grandes */
@@ -1271,19 +1271,34 @@ def ibex_diag():
     floats = {t: (info_of(t).get("float") or info_of(t).get("shares")) for t, *_ in IBEX35}
     hw, hkind = es_weights(px, floats)
     tot_s = es_sector_totals(px, hw, BME_DATE)
-    srows, errs = [], []
+    tot_f = es_sector_totals_from_shares(px, {t: d["flt"] for t, d in data.items() if d["flt"]}, BME_DATE)
+    tot_r = es_sector_totals_from_shares(px, {t: d["shares"] for t, d in data.items() if d["shares"]}, BME_DATE)
+
+    def dif(tot_, sector):
+        v = tot_.get(sector)
+        return v - BME_SECTOR_TOTALS[sector] if v is not None else None
+
+    srows, errs, errs_f, errs_r, dtxt = [], [], [], [], []
     for sector in ES_SECTORS:
         off, calc = BME_SECTOR_TOTALS[sector], tot_s.get(sector)
-        errs.append(abs(calc - off) if calc is not None else 0.0)
+        dh, df_, dr = dif(tot_s, sector), dif(tot_f, sector), dif(tot_r, sector)
+        errs.append(abs(dh) if dh is not None else 0.0)
+        errs_f.append(abs(df_) if df_ is not None else 0.0)
+        errs_r.append(abs(dr) if dr is not None else 0.0)
+        dtxt.append(f"{ES_SHORT[sector]} {fmt(dh, 1) if dh is not None else '—'}")
         srows.append({"Sector": sector, "Oficial BME": f"{off:.2f}%".replace(".", ","),
-                      "Calculado": f"{calc:.2f}%".replace(".", ",") if calc is not None else "—",
-                      "Dif. (pp)": fmt(calc - off, 2) if calc is not None else "—"})
+                      "Calculado (híbrido)": f"{calc:.2f}%".replace(".", ",") if calc is not None else "—",
+                      "Dif. híbrido (pp)": fmt(dh, 2) if dh is not None else "—",
+                      "Dif. flotante Yahoo (pp)": fmt(df_, 2) if df_ is not None else "—",
+                      "Dif. bruta (pp)": fmt(dr, 2) if dr is not None else "—"})
     st.dataframe(pd.DataFrame(srows), hide_index=True)
     n_of = sum(1 for k in hkind.values() if k == "oficial")
     n_bme = sum(1 for k in hkind.values() if k == "BME")
     n_est = sum(1 for k in hkind.values() if k == "estimado")
     est_mass = sum(v for t, v in hw.items() if hkind.get(t) == "estimado")
-    mae_s = sum(errs) / len(errs)
+    mae_s, mae_f, mae_r = sum(errs) / len(errs), sum(errs_f) / len(errs_f), sum(errs_r) / len(errs_r)
+    st.markdown(f"Error medio por sector (pp): **híbrido {mae_s:.2f}** · flotante de Yahoo {mae_f:.2f} · "
+                f"capitalización bruta {mae_r:.2f}")
     st.markdown(f"Empresas con peso oficial: **{n_of}** · calibradas con BME: **{n_bme}** · estimadas: **{n_est}** "
                 f"(≈ {est_mass:.1f}% del índice)")
 
@@ -1301,8 +1316,9 @@ def ibex_diag():
         f"Acciones OK: {n_sh}/35. Capital flotante OK: {n_fl}/35. Sin flotante: {', '.join(miss_fl) or 'ninguna'}",
         f"Dif. media con el IBEX en 1/3/6M (pp): bruta {g(mad('raw'))} | flotante {g(mad('flt'))} | simple {g(mad('simple'))}",
         "Top 5 por peso con flotante: " + ", ".join(f"{d['name']} {d['w_flt']:.1f}%".replace(".", ",") for d in top5),
-        f"Método híbrido: oficiales {n_of}, BME {n_bme}, estimadas {n_est} (≈{est_mass:.1f}% del índice). "
-        f"Error medio por sector frente a BME: {mae_s:.2f} pp",
+        f"Método híbrido: oficiales {n_of}, BME {n_bme}, estimadas {n_est} (≈{est_mass:.1f}% del índice).",
+        f"Error medio por sector frente a BME (pp): híbrido {g(mae_s)} | flotante Yahoo {g(mae_f)} | bruta {g(mae_r)}",
+        "Dif. por sector, híbrido (pp): " + " | ".join(dtxt),
     ])
     st.markdown("#### Resumen para copiar y pegar en el chat")
     st.code(resumen, language=None)
@@ -1385,15 +1401,19 @@ def es_shares(px, w):
     return out
 
 
-def es_sector_totals(px, w, date):
-    S = es_shares(px, w)
+def es_sector_totals_from_shares(px, S, date):
+    """Peso (%) de cada sector en una fecha, dado un número de acciones S por empresa."""
     caps = {}
     for t, _, sector, _ in IBEX35:
         p = es_price_at(px, t, date)
-        if p and t in S:
+        if p and S.get(t):
             caps[sector] = caps.get(sector, 0.0) + S[t] * p
     tot = sum(caps.values())
     return {k: v / tot * 100 for k, v in caps.items()} if tot else {}
+
+
+def es_sector_totals(px, w, date):
+    return es_sector_totals_from_shares(px, es_shares(px, w), date)
 
 
 def es_levels(px, S, members, ref):
