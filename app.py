@@ -6,6 +6,7 @@ Herramienta de seguimiento y aprendizaje, no asesoramiento financiero.
 """
 import base64
 import os
+import re
 import time
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -97,6 +98,7 @@ a.tile:hover{filter:brightness(1.1)}
 .chg{width:100%;border-collapse:collapse;font-size:.78rem;margin-top:6px}
 .chg th{font-weight:600;text-align:left;opacity:.7;padding:4px 6px}
 .chg td{padding:4px 6px;border-top:1px solid rgba(128,128,128,.2)}
+.tile a.tl{display:block;text-decoration:none!important;color:inherit!important}
 .emp summary{cursor:pointer;font-size:.72rem;opacity:.85;margin-top:6px}
 .emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px}
 .emp td{padding:2px 0;border-top:1px solid rgba(128,128,128,.2)}
@@ -387,7 +389,7 @@ INFO = {
 
 
 INFO["es_mapa"] = [
-    ("md", "Cada casilla es un **sector de la Bolsa española** (clasificación de BME) con lo que ha subido o bajado en el periodo elegido. El sector es una **cesta de sus empresas ponderada por capitalización, con ajuste por capital flotante**, como los índices oficiales. Pulsa **▾ Empresas** para ver sus acciones, con su peso dentro del sector y su rendimiento."),
+    ("md", "Cada casilla es un **sector de la Bolsa española** (clasificación de BME) con lo que ha subido o bajado en el periodo elegido. El sector es una **cesta de sus empresas ponderada por capitalización, con ajuste por capital flotante**, como los índices oficiales. Pulsa **▾ Empresas** para ver sus acciones, con su peso dentro del sector y su rendimiento. **Toca el nombre o el porcentaje de un sector para abrir su gráfico.**"),
     ("tex", r"\text{Rendimiento} = \left(\frac{\sum_i S_i P_i^{\text{final}}}{\sum_i S_i P_i^{\text{inicio}}} - 1\right) \times 100"),
     ("md", "**Dónde:** *i* recorre las empresas del sector; *P final* y *P inicio* son sus precios de cierre al final y al inicio del periodo (sin dividendos, igual que el IBEX 35 oficial); *S* es el número efectivo de acciones de cada empresa (ajustado por capital flotante), que fija su peso; y Σ indica sumar todas las empresas del sector. El × 100 lo expresa en %.\n\n**De dónde salen los pesos (aproximados):**\n- **10 mayores:** pesos oficiales de la ficha mensual de Amundi (30/11/2026).\n- **Bancos y energía:** proporciones oficiales de los índices sectoriales de BME (19/12/2025), ajustadas por la evolución de los precios.\n- **El resto (unas 16 empresas, alrededor del 12 % del índice):** estimadas con datos de Yahoo Finance y con un tope: ninguna puede pesar más que la décima mayor (2,49 %).\n\n**Límites:** se usa la composición actual del IBEX también para fechas pasadas, y las empresas marcadas con * tienen el sector por verificar con la clasificación de BME."),
 ]
@@ -395,6 +397,16 @@ INFO["es_fuerza"] = [
     ("md", "Compara cada sector con el mercado español (el IBEX 35). Responde a: ¿va mejor o peor que el conjunto? El porcentaje del IBEX 35 junto al título se colorea con la misma escala que el mapa de calor."),
     ("tex", r"\begin{aligned}\text{Fuerza relativa} &= \text{rendim. del sector}\\ &\quad - \text{rendim. del IBEX 35}\end{aligned}"),
     ("md", "**Dónde:** *rendim. del sector* es lo que ha subido o bajado la cesta de empresas del sector en el periodo (en %) y *rendim. del IBEX 35*, lo que ha hecho el índice, sin dividendos (en %). Se expresa en **puntos porcentuales (pp)**.\n\nPositivo (verde): va mejor que el mercado. Negativo (rojo): va peor."),
+]
+INFO["es_grafico"] = [
+    ("md", "El gráfico muestra la **cesta del sector**: todas sus empresas, ponderadas por capitalización, con **base 100** al inicio de la ventana, frente al IBEX 35 con la misma base. No hay velas porque un sector no tiene máximo ni mínimo propios: se calcula con precios de cierre. Si una empresa aún no cotizaba al inicio de la ventana, no entra en la cesta.\n\n**Cruces:** cuando la media de 50 cruza por encima de la de 200 se llama *cruce dorado* (triángulo verde); cuando cruza por debajo, *cruce de la muerte* (triángulo rojo). Como las medias usan datos pasados, los cruces llegan **tarde**: confirman una tendencia que ya ha empezado, no la anticipan, y a menudo dan falsas alarmas."),
+] + [
+    (k, t.replace("último precio de cierre", "último valor de la cesta"))
+    for k, t in INFO["grafico"]
+    if k == "tex" or t.startswith("**Dónde:**") or t.startswith("Las **medias")
+]
+INFO["es_empresas"] = [
+    ("md", "Una gráfica por empresa: cuánto ha subido o bajado su acción desde el inicio de la ventana (empieza en 0 %, línea discontinua), con el sector en gris como referencia. El peso es el que tiene la empresa dentro del sector y en el IBEX 35 en la fecha de análisis. Son pesos aproximados (mira el botón ⓘ del mapa de calor). Cada gráfica tiene su propia escala vertical: compara la forma y mira el porcentaje para la magnitud."),
 ]
 INFO["es_estado"] = [
     (k, t.replace(r"S\&P 500", "IBEX 35").replace("S&P 500", "IBEX 35").split("\n\nCon **Ver")[0])
@@ -1039,7 +1051,7 @@ def resources():
             "- Tabla de sectores y fases del ciclo, con la fase que mejor encaja con el liderazgo actual.\n"
             "- Revisar qué sectores cuentan como cíclicos (hoy tecnología y energía quedan fuera).\n"
             "- Materias primas (petróleo, cobre, oro) junto a los bonos en el contexto macro.\n"
-            "- Modo España: contexto macro, vista de ciclo, página de cada sector (gráfico de la cesta y sus empresas) "
+            "- Modo España: contexto macro, vista de ciclo, página de cada empresa (gráfico de velas) "
             "y «ver qué pasó después».\n"
             "- Versión europea del panel (STOXX 600 o MSCI Europe)."
         )
@@ -1105,6 +1117,9 @@ ES_SECTORS = ["Petróleo y energía", "Materiales básicos, industria y construc
               "Servicios inmobiliarios"]
 # Peso de cada sector en el IBEX 35 según BME (19/12/2025)
 BME_SECTOR_TOTALS = dict(zip(ES_SECTORS, [21.77, 9.38, 12.99, 6.88, 35.94, 11.96, 1.08]))
+# Desde el 27/12/2022 solo hubo un cambio en el IBEX 35: el 22/07/2024 entró Puig y salió Meliá (histórico de BME)
+ES_MIN_DATE = date(2022, 12, 28)
+ES_PUIG_DATE = date(2024, 7, 22)
 ES_SHORT = {"Petróleo y energía": "Petróleo y energía", "Materiales básicos, industria y construcción":
             "Materiales e industria", "Bienes de consumo": "Bienes de consumo",
             "Servicios de consumo": "Servicios de consumo", "Servicios financieros": "Servicios financieros",
@@ -1302,6 +1317,24 @@ def ibex_diag():
     st.markdown(f"Empresas con peso oficial: **{n_of}** · calibradas con BME: **{n_bme}** · estimadas: **{n_est}** "
                 f"(≈ {est_mass:.1f}% del índice)")
 
+    st.markdown("#### 5. Comparación con Wikipedia (prueba)")
+    st.caption("Lee la tabla de componentes del artículo del IBEX 35 en Wikipedia y la compara con la lista del panel. "
+               "No se usa para nada más: sirve para detectar si la composición ha cambiado.")
+    try:
+        wt, wasof = wiki_ibex()
+        ours = {t for t, *_ in IBEX35}
+        only_w, only_o = sorted(set(wt) - ours), sorted(ours - set(wt))
+        st.markdown(f"Wikipedia lista **{len(wt)}** empresas (tabla fechada: **{wasof or 'sin fecha'}**). "
+                    f"Coinciden **{len(ours & set(wt))}** de {len(ours)}.")
+        st.markdown("Solo en Wikipedia: " + (", ".join(only_w) or "ninguna")
+                    + " · Solo en el panel: " + (", ".join(only_o) or "ninguna"))
+        wiki_line = (f"Wikipedia: {len(wt)} empresas, tabla del {wasof or 'sin fecha'}. Coinciden "
+                     f"{len(ours & set(wt))}/{len(ours)}. Solo Wikipedia: {', '.join(only_w) or 'ninguna'}; "
+                     f"solo panel: {', '.join(only_o) or 'ninguna'}")
+    except Exception as e:
+        st.warning(f"No se pudo leer Wikipedia: {e}")
+        wiki_line = f"Wikipedia: no se pudo leer ({str(e)[:60]})"
+
     def mad(key):  # diferencia media absoluta con el IBEX en 1, 3 y 6 meses
         v = [abs(r[key] - r["ibex"]) for r in tests if r["label"] in ("1M", "3M", "6M")
              and r[key] is not None and r["ibex"] is not None]
@@ -1319,6 +1352,7 @@ def ibex_diag():
         f"Método híbrido: oficiales {n_of}, BME {n_bme}, estimadas {n_est} (≈{est_mass:.1f}% del índice).",
         f"Error medio por sector frente a BME (pp): híbrido {g(mae_s)} | flotante Yahoo {g(mae_f)} | bruta {g(mae_r)}",
         "Dif. por sector, híbrido (pp): " + " | ".join(dtxt),
+        wiki_line,
     ])
     st.markdown("#### Resumen para copiar y pegar en el chat")
     st.code(resumen, language=None)
@@ -1461,6 +1495,217 @@ def es_floats(symbols: tuple) -> dict:
     return {t: (i.get("float") or i.get("shares")) for t, i in info.items()}
 
 
+@st.cache_data(ttl=6 * 3600, show_spinner=False)
+def wiki_ibex():
+    """Tickers de la tabla de componentes del IBEX 35 en Wikipedia y la fecha que indica la tabla."""
+    r = requests.get(
+        "https://en.wikipedia.org/w/api.php",
+        params={"action": "parse", "page": "IBEX_35", "prop": "text", "format": "json",
+                "formatversion": 2, "redirects": 1},
+        headers={"User-Agent": "panel-sectores/1.0 (uso personal; seguimiento de sectores)"},
+        timeout=15,
+    )
+    r.raise_for_status()
+    html = r.json()["parse"]["text"]
+    i = html.find("make up the index")
+    if i < 0:
+        raise ValueError("no se encontró la tabla de componentes")
+    j = html.find("</table>", i)
+    tickers = sorted(set(re.findall(r"\b([A-Z0-9]{2,6}\.MC)\b", html[i:j])))
+    m = re.search(r"As of ([A-Za-z]+ \d{1,2}, \d{4})", html)
+    return tickers, (m.group(1) if m else None)
+
+
+def third_friday(year: int, month: int) -> date:
+    d = date(year, month, 1)
+    return d + timedelta(days=(4 - d.weekday()) % 7) + timedelta(days=14)
+
+
+def ibex_review_notice(today: date):
+    """Aviso cuando se acerca (o acaba de pasar) la revisión ordinaria de junio o diciembre: los cambios
+    de composición son efectivos el lunes siguiente al tercer viernes."""
+    for y in (today.year - 1, today.year, today.year + 1):
+        for m in (6, 12):
+            eff = third_friday(y, m) + timedelta(days=3)
+            if eff - timedelta(days=14) <= today <= eff + timedelta(days=30):
+                return (f"Revisión ordinaria de la composición del IBEX 35, efectiva el {eff:%d/%m/%Y}. "
+                        "La lista del panel puede quedar desactualizada; mira el aviso de comparación con Wikipedia "
+                        "al pie del mapa de calor.")
+    return None
+
+
+def es_basket(px, S, tickers, start):
+    """Valor diario de la cesta (suma de S x precio) con las empresas que ya cotizaban en `start`."""
+    base = value_at(px, start)
+    parts, used = [], []
+    for t in tickers:
+        c = es_col(px, t)
+        if c and t in S and pd.notna(base[c]):
+            parts.append(S[t] * px[c])
+            used.append(t)
+    if not parts:
+        return None, []
+    return sum(parts[1:], parts[0]).loc[start:], used
+
+
+def detail_es(idx: int):
+    sector = ES_SECTORS[idx]
+    mobile = is_mobile()
+    today = datetime.now(ZoneInfo("Europe/Madrid")).date()
+    if st.button("← Volver al panel"):
+        back_period = st.query_params.get("p")
+        chosen = st.session_state.get("fecha_es_g")
+        st.query_params.clear()
+        st.query_params["m"] = "es"
+        if back_period in PERIODS:
+            st.query_params["p"] = back_period
+        if isinstance(chosen, date) and chosen < today:
+            st.query_params["d"] = chosen.isoformat()
+        st.rerun()
+
+    st.markdown(f"### {sector}")
+    st.caption(f"{ES_DESC[sector]} · Bolsa española, clasificación de BME")
+    try:
+        full = es_prices()
+    except Exception as e:
+        st.error(f"No se pudieron descargar los precios: {e}")
+        return
+    c1, c2 = st.columns(2)
+    window = c1.segmented_control("Ventana de tiempo", list(WINDOWS), default="1A", key="ventana_es") or "1A"
+    with c2:
+        asof = pick_date("Fecha de análisis", max(full.index[0].date() + timedelta(days=366), ES_MIN_DATE),
+                         today, "fecha_es_g")
+    px = full.loc[:pd.Timestamp(asof)]
+    end = px.index[-1]
+    if end != full.index[-1]:
+        st.info(f"Estás viendo el gráfico hasta el {end:%d/%m/%Y}, no la situación actual.")
+    if asof < ES_PUIG_DATE:
+        st.warning("Antes del 22/07/2024 el IBEX 35 incluía a Meliá y no a Puig. El panel usa la composición actual, "
+                   "así que para esta fecha es aproximado.")
+    touch = True
+    if mobile:
+        touch = st.toggle(
+            "Ver valores al tocar el gráfico", value=False, key="tocar_es",
+            help="Desactivado, el gráfico no bloquea el scroll de la página. Si lo activas, tocar el gráfico "
+                 "muestra los valores, pero en algunos móviles puede impedir hacer scroll sobre él.",
+        )
+
+    with st.spinner("Calculando los pesos de las empresas…"):
+        floats = es_floats(tuple(es_rest_symbols()))
+    w, kind = es_weights(full, floats)
+    S = es_shares(full, w)
+    tickers = [t for t, _, sct, _ in IBEX35 if sct == sector]
+    start = end - WINDOWS[window]
+    V, used = es_basket(px, S, tickers, start - pd.Timedelta(days=330))  # margen para la media de 200 sesiones
+    if V is None or len(V) < 60:
+        st.error("No hay datos suficientes para este sector en esta ventana.")
+        return
+    v0 = value_at(V, start)
+    n = V / v0 * 100
+    ma50, ma200 = n.rolling(50).mean(), n.rolling(200).mean()
+    ib = px["^IBEX"].loc[V.index[0]:]
+    ibn = ib / value_at(ib, start) * 100
+    view = n.loc[start:]
+    ret_w = view.iloc[-1] - 100
+    diff = ma50 - ma200
+    prev = diff.shift()
+    up = diff[(diff > 0) & (prev <= 0)].loc[start:].index
+    down = diff[(diff < 0) & (prev >= 0)].loc[start:].index
+    colr = GREEN_HEX if ret_w >= 0 else RED_HEX
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=view.index, y=view, mode="lines", name="Sector", line=dict(color=colr, width=2.2)))
+    fig.add_trace(go.Scatter(x=ibn.loc[start:].index, y=ibn.loc[start:], mode="lines", name="IBEX 35",
+                             line=dict(color="#808080", width=1.2)))
+    fig.add_trace(go.Scatter(x=ma50.loc[start:].index, y=ma50.loc[start:], mode="lines", name="Media 50",
+                             line=dict(color="#EF9F27", width=1.6)))
+    fig.add_trace(go.Scatter(x=ma200.loc[start:].index, y=ma200.loc[start:], mode="lines", name="Media 200",
+                             line=dict(color="#378ADD", width=1.6)))
+    for xs, label, symbol, cl in ((up, "Cruce dorado", "triangle-up", GREEN_HEX),
+                                  (down, "Cruce de la muerte", "triangle-down", RED_HEX)):
+        if len(xs):
+            fig.add_trace(go.Scatter(
+                x=xs, y=ma50.loc[xs], mode="markers", name=label,
+                marker=dict(symbol=symbol, size=11, color=cl, line=dict(width=1, color="white")),
+            ))
+    fig.update_layout(
+        height=520 if mobile else 600, margin=dict(l=6, r=6, t=8, b=6), showlegend=False,
+        hovermode="x unified", xaxis_rangeslider_visible=False, dragmode=False if mobile else "pan",
+    )
+    fig.update_xaxes(automargin=True, fixedrange=mobile, rangebreaks=[dict(bounds=["sat", "mon"])])
+    fig.update_yaxes(automargin=True, side="right", fixedrange=True)
+    if mobile and not touch:
+        config = {"staticPlot": True}
+    elif mobile:
+        config = {"displayModeBar": False, "scrollZoom": False}
+    else:
+        config = {"displayModeBar": "hover", "scrollZoom": False,
+                  "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d", "toImage"]}
+    sec("Gráfico de la cesta del sector", "base 100 al inicio de la ventana", "es_grafico")
+    st.markdown(
+        "<div class='lg2'>"
+        f"<span><i style='background:{colr}'></i>Sector</span>"
+        "<span><i style='background:#808080'></i>IBEX 35</span>"
+        "<span><i style='background:#EF9F27'></i>Media 50</span>"
+        "<span><i style='background:#378ADD'></i>Media 200</span>"
+        f"<span style='color:{GREEN_HEX}'>▲ Cruce dorado</span>"
+        f"<span style='color:{RED_HEX}'>▼ Cruce de la muerte</span></div>",
+        unsafe_allow_html=True,
+    )
+    st.plotly_chart(fig, config=config)
+    if len(used) < len(tickers):
+        faltan = [names_ for t, names_, sct, _ in IBEX35 if t in tickers and t not in used]
+        st.caption("No entran en la cesta por no cotizar aún al inicio del periodo de cálculo: " + ", ".join(faltan) + ".")
+
+    last_v, m50, m200 = float(view.iloc[-1]), ma50.iloc[-1], ma200.iloc[-1]
+    ok = pd.notna(m50) and pd.notna(m200)
+    dist = lambda m: f"{fmt((last_v / m - 1) * 100)}%" if pd.notna(m) else "—"  # noqa: E731
+    sec("Dónde está la cesta")
+    st.markdown(grid([
+        card("Rendimiento en la ventana", f"{fmt(ret_w)}%", f"IBEX 35: {fmt(ibn.iloc[-1] - 100)}%"),
+        card("Media 50", fmt(m50, 1, False) if pd.notna(m50) else "—", f"Cesta {dist(m50)} respecto a ella"),
+        card("Media 200", fmt(m200, 1, False) if pd.notna(m200) else "—", f"Cesta {dist(m200)} respecto a ella"),
+        card("Media 50 vs 200", f"{fmt((m50 / m200 - 1) * 100)}%" if ok else "—", "Diferencia entre las dos medias"),
+    ], "cards"), unsafe_allow_html=True)
+
+    # empresas del sector
+    names_by = {t: nm for t, nm, _, _ in IBEX35}
+    price_end = {t: float(px[es_col(px, t)].iloc[-1]) for t in used}
+    caps = {t: S[t] * price_end[t] for t in used}
+    all_caps = sum(S[t] * float(px[es_col(px, t)].iloc[-1]) for t, *_ in IBEX35 if t in S and es_col(px, t)) or 1.0
+    sec_cap = sum(caps.values()) or 1.0
+    ref_line = ((n.loc[start:] / 100) - 1) * 100
+    dates = ref_line.index
+    sec("Las empresas del sector", "peso aproximado en el sector", "es_empresas")
+    tiles = []
+    for t in sorted(used, key=lambda x: caps[x], reverse=True):
+        c = es_col(px, t)
+        p0 = value_at(px, start)[c]
+        ser = ((px[c].loc[dates] / p0) - 1) * 100
+        vals, ref_vals = ser.tolist(), ref_line.tolist()
+        if dates[0] > start:
+            vals, ref_vals = [0.0] + vals, [0.0] + ref_vals
+        rr = vals[-1]
+        cc = GREEN_HEX if rr >= 0 else RED_HEX
+        allv = vals + ref_vals
+        pad = (max(allv) - min(allv)) * 0.1 or 1.0
+        uri = sparkline_uri(vals, ref_vals, min(allv) - pad, max(allv) + pad, cc)
+        tiles.append(
+            "<div class='tile' style='background:rgba(128,128,128,.12)'>"
+            f"<div class='n'>{names_by[t]}</div>"
+            f"<div class='d'>{caps[t] / sec_cap * 100:.0f}% del sector · {caps[t] / all_caps * 100:.1f}% del IBEX</div>"
+            f"<img class='spark' src='{uri}' alt='Evolución de {names_by[t]}'/>"
+            f"<div class='bt'><span class='gp'>{window}</span><span class='v' style='color:{cc}'>{fmt(rr)}%</span></div>"
+            "</div>"
+        )
+    st.markdown(grid(tiles, "tiles"), unsafe_allow_html=True)
+    st.markdown(
+        "<div class='note' style='text-align:center;margin-top:18px'>"
+        "Pesos aproximados. Herramienta de seguimiento y aprendizaje; no es asesoramiento financiero.</div>",
+        unsafe_allow_html=True,
+    )
+
+
 @st.fragment(run_every=1800)
 def dashboard_es():
     now = datetime.now(ZoneInfo("Europe/Madrid"))
@@ -1478,15 +1723,24 @@ def dashboard_es():
             "Periodo", PERIODS, default=qp_period if qp_period in PERIODS else "3M", key="periodo_es"
         ) or "3M"
     with c2:
-        asof = pick_date("Fecha de análisis", full.index[0].date() + timedelta(days=366), today, "fecha_es")
+        asof = pick_date("Fecha de análisis", max(full.index[0].date() + timedelta(days=366), ES_MIN_DATE),
+                         today, "fecha_es")
     px = full.loc[:pd.Timestamp(asof)]
     last = px.index[-1]
-    if last == full.index[-1]:
+    live = last == full.index[-1]
+    dpar = "" if live else f"&amp;d={asof.isoformat()}"
+    if live:
         st.caption(f"Último dato de mercado: {last:%d/%m/%Y} · consultado a las {now:%H:%M}. "
                    "Precios con posible retraso de unos 15 min.")
     else:
         st.info(f"Estás viendo el panel tal como estaba el {last:%d/%m/%Y} "
                 "(último cierre disponible hasta la fecha elegida), no la situación actual.")
+    if asof < ES_PUIG_DATE:
+        st.warning("Antes del 22/07/2024 el IBEX 35 incluía a Meliá y no a Puig. El panel usa la composición actual, "
+                   "así que para esta fecha es aproximado.")
+    notice = ibex_review_notice(today)
+    if notice:
+        st.info(notice)
 
     with st.spinner("Calculando los pesos de las empresas…"):
         floats = es_floats(tuple(es_rest_symbols()))
@@ -1538,15 +1792,19 @@ def dashboard_es():
                 f"<table>{head}{rows}</table></details>")
 
     # --- mapa de calor
-    sec("Mapa de calor por sector", "pulsa ▾ Empresas para ver las acciones", "es_mapa")
+    def href(x: str) -> str:
+        return f"?esec={ES_SECTORS.index(x)}&amp;p={period}{dpar}"
+
+    sec("Mapa de calor por sector", "toca un sector para ver su gráfico · ▾ Empresas para ver las acciones", "es_mapa")
     trends = st.toggle("Ver tendencias (gráficas pequeñas)", value=False, key="tendencias_es")
     order = sorted(sectors, key=lambda x: ret[x], reverse=True)
     if not trends:
         tiles = [
             f"<div class='tile' style='background:{tile_color(ret[x], sat)}'>"
+            f"<a class='tl' href='{href(x)}' target='_self'>"
             f"<div class='n'>{ES_SHORT[x]}</div><div class='d'>{ES_DESC[x]} · {sec_w[x]:.0f}% del IBEX</div>"
             f"<div class='bt'><span class='gp'>{n_emp[x]} empresas</span><span class='v'>{fmt(ret[x])}%</span></div>"
-            f"{comp_rows(x)}</div>"
+            f"</a>{comp_rows(x)}</div>"
             for x in order
         ]
         st.markdown(grid(tiles, "tiles"), unsafe_allow_html=True)
@@ -1582,10 +1840,11 @@ def dashboard_es():
             uri = sparkline_uri(series[x], series["^IBEX"], lo, hi, colr)
             tiles.append(
                 "<div class='tile' style='background:rgba(128,128,128,.12)'>"
+                f"<a class='tl' href='{href(x)}' target='_self'>"
                 f"<div class='n'>{ES_SHORT[x]}</div><div class='d'>{ES_DESC[x]} · {sec_w[x]:.0f}% del IBEX</div>"
                 f"<img class='spark' src='{uri}' alt='Tendencia de {ES_SHORT[x]}'/>"
                 f"<div class='bt'><span class='gp'>{n_emp[x]} empresas</span>"
-                f"<span class='v' style='color:{colr}'>{fmt(ret[x])}%</span></div>{comp_rows(x)}</div>"
+                f"<span class='v' style='color:{colr}'>{fmt(ret[x])}%</span></div></a>{comp_rows(x)}</div>"
             )
         st.markdown(grid(tiles, "tiles"), unsafe_allow_html=True)
         escala = ("Todas comparten la misma escala vertical." if same_scale else
@@ -1601,6 +1860,20 @@ def dashboard_es():
     st.caption(f"Pesos aproximados: {n_cal} de 35 empresas calibradas con datos oficiales (Amundi 30/11/2026 y BME "
                f"19/12/2025); el resto, estimado (≈ {est_mass:.0f} % del índice). Se usa la composición actual del "
                "IBEX también para fechas pasadas. * sector por verificar.")
+    try:
+        wt, wasof = wiki_ibex()
+        ours = {t for t, *_ in IBEX35}
+        only_w, only_o = sorted(set(wt) - ours), sorted(ours - set(wt))
+        if len(wt) >= 30 and not only_w and not only_o:
+            st.caption(f"Composición contrastada: coincide con la lista de Wikipedia (tabla de «{wasof or 'sin fecha'}») "
+                       "y con el histórico de BME, que no recoge cambios desde el 22/07/2024 (consultado hasta "
+                       "septiembre de 2026).")
+        elif len(wt) >= 30:
+            st.warning("La lista de Wikipedia difiere de la del panel. Solo en Wikipedia: "
+                       + (", ".join(only_w) or "ninguna") + ". Solo en el panel: " + (", ".join(only_o) or "ninguna")
+                       + ". Puede ser un cambio reciente del IBEX (o un retraso o error de Wikipedia): conviene revisarlo.")
+    except Exception:
+        pass
 
     rel = {x: ret[x] - ibex_ret for x in sectors}
     left, right = st.columns([3, 2], gap="large")
@@ -1636,7 +1909,7 @@ def dashboard_es():
 
     st.markdown(
         "<div class='note' style='text-align:center;margin-top:18px'>"
-        "Modo España en construcción: faltan el contexto macro, la vista de ciclo, la página de cada sector y "
+        "Modo España en construcción: faltan el contexto macro, la vista de ciclo, la página de cada empresa y "
         "«ver qué pasó después». Herramienta de seguimiento y aprendizaje; no es asesoramiento financiero.</div>",
         unsafe_allow_html=True,
     )
@@ -1647,6 +1920,8 @@ st.markdown(CSS, unsafe_allow_html=True)
 _sector = st.query_params.get("sector")
 if st.query_params.get("diag") == "ibex":
     ibex_diag()
+elif st.query_params.get("esec") in [str(i) for i in range(len(ES_SECTORS))]:
+    detail_es(int(st.query_params.get("esec")))
 elif _sector in TICKERS:
     detail(_sector)
 else:
