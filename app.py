@@ -5,6 +5,7 @@ Macro: FRED (tipos, curva, inflación). Es opcional: sin clave, solo se muestra 
 Herramienta de seguimiento y aprendizaje, no asesoramiento financiero.
 """
 import base64
+import html as html_lib
 import os
 import re
 import time
@@ -49,6 +50,7 @@ SATURATION = {"1S": 4, "1M": 8, "3M": 15, "6M": 20, "YTD": 25, "1A": 35}
 
 GREEN, RED, GREY = (99, 153, 34), (226, 75, 74), (128, 128, 128)
 GREEN_HEX, RED_HEX = "#639922", "#E24B4A"
+PILL_GREEN, PILL_RED = "#3F7D1A", "#C23B3A"  # fondos con texto blanco legible sobre cualquier color
 
 CSS = """
 <style>
@@ -100,8 +102,9 @@ a.tile:hover{filter:brightness(1.1)}
 .chg td{padding:4px 6px;border-top:1px solid rgba(128,128,128,.2)}
 .tile a.tl{display:block;text-decoration:none!important;color:inherit!important}
 .emp summary{cursor:pointer;font-size:.72rem;opacity:.85;margin-top:6px}
-.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px}
-.emp td{padding:2px 0;border-top:1px solid rgba(128,128,128,.2)}
+.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px;background:rgba(128,128,128,.28);border-radius:6px}
+.emp .pc{display:inline-block;padding:1px 7px;border-radius:6px;color:#fff;font-weight:600}
+.emp td{padding:3px 6px;border-top:1px solid rgba(128,128,128,.25)}
 .emp td.r{text-align:right;font-weight:600;white-space:nowrap;padding-left:6px}
 
 @media (min-width:700px){
@@ -399,14 +402,14 @@ INFO["es_fuerza"] = [
     ("md", "**Dónde:** *rendim. del sector* es lo que ha subido o bajado la cesta de empresas del sector en el periodo (en %) y *rendim. del IBEX 35*, lo que ha hecho el índice, sin dividendos (en %). Se expresa en **puntos porcentuales (pp)**.\n\nPositivo (verde): va mejor que el mercado. Negativo (rojo): va peor."),
 ]
 INFO["es_grafico"] = [
-    ("md", "El gráfico muestra la **cesta del sector**: todas sus empresas, ponderadas por capitalización, con **base 100** al inicio de la ventana, frente al IBEX 35 con la misma base. No hay velas porque un sector no tiene máximo ni mínimo propios: se calcula con precios de cierre. Si una empresa aún no cotizaba al inicio de la ventana, no entra en la cesta.\n\n**Cruces:** cuando la media de 50 cruza por encima de la de 200 se llama *cruce dorado* (triángulo verde); cuando cruza por debajo, *cruce de la muerte* (triángulo rojo). Como las medias usan datos pasados, los cruces llegan **tarde**: confirman una tendencia que ya ha empezado, no la anticipan, y a menudo dan falsas alarmas."),
+    ("md", "El gráfico muestra la **cesta del sector**: todas sus empresas, ponderadas por capitalización, con **base 100** al inicio de la ventana. No hay velas porque un sector no tiene máximo ni mínimo propios: se calcula con precios de cierre. Si una empresa aún no cotizaba al inicio de la ventana, no entra en la cesta.\n\n**Cruces:** cuando la media de 50 cruza por encima de la de 200 se llama *cruce dorado* (triángulo verde); cuando cruza por debajo, *cruce de la muerte* (triángulo rojo). Como las medias usan datos pasados, los cruces llegan **tarde**: confirman una tendencia que ya ha empezado, no la anticipan, y a menudo dan falsas alarmas."),
 ] + [
     (k, t.replace("último precio de cierre", "último valor de la cesta"))
     for k, t in INFO["grafico"]
     if k == "tex" or t.startswith("**Dónde:**") or t.startswith("Las **medias")
 ]
 INFO["es_empresas"] = [
-    ("md", "Una gráfica por empresa: cuánto ha subido o bajado su acción desde el inicio de la ventana (empieza en 0 %, línea discontinua), con el sector en gris como referencia. El peso es el que tiene la empresa dentro del sector y en el IBEX 35 en la fecha de análisis. Son pesos aproximados (mira el botón ⓘ del mapa de calor). Cada gráfica tiene su propia escala vertical: compara la forma y mira el porcentaje para la magnitud."),
+    ("md", "Un gráfico de velas por cada empresa del sector, ordenadas por peso, con las medias de 50 y 200 sesiones (calculadas sobre cierres diarios, sin ajustar por dividendos) y sus cruces. Sobre cada gráfico aparece el peso aproximado de la empresa en el sector y en el IBEX 35 en la fecha de análisis, y lo que ha subido o bajado en la ventana. Si no recuerdas cómo se lee una vela o una media móvil, mira el botón ⓘ del gráfico de la cesta."),
 ]
 INFO["es_estado"] = [
     (k, t.replace(r"S\&P 500", "IBEX 35").replace("S&P 500", "IBEX 35").split("\n\nCon **Ver")[0])
@@ -1512,8 +1515,10 @@ def wiki_ibex():
         raise ValueError("no se encontró la tabla de componentes")
     j = html.find("</table>", i)
     tickers = sorted(set(re.findall(r"\b([A-Z0-9]{2,6}\.MC)\b", html[i:j])))
-    m = re.search(r"As of ([A-Za-z]+ \d{1,2}, \d{4})", html)
-    return tickers, (m.group(1) if m else None)
+    seg = re.sub(r"<[^>]+>", " ", html[max(0, i - 600):i + 40])
+    seg = html_lib.unescape(seg).replace("\xa0", " ")
+    m = re.search(r"As of\s+([A-Za-z]+\s+\d{1,2},\s+\d{4})", seg)
+    return tickers, (re.sub(r"\s+", " ", m.group(1)) if m else None)
 
 
 def third_friday(year: int, month: int) -> date:
@@ -1548,6 +1553,79 @@ def es_basket(px, S, tickers, start):
     return sum(parts[1:], parts[0]).loc[start:], used
 
 
+@st.cache_data(ttl=1800, show_spinner="Descargando las velas de las empresas…")
+def es_ohlc(tickers: tuple) -> dict:
+    """OHLC diario (sin ajustar por dividendos) de varias empresas."""
+    df = yf.download(list(tickers), period="10y", auto_adjust=False, progress=False, group_by="ticker")
+    out = {}
+    for t in tickers:
+        try:
+            d = df[t] if isinstance(df.columns, pd.MultiIndex) else df
+            d = d[["Open", "High", "Low", "Close"]].dropna()
+            d.index = pd.to_datetime(d.index).tz_localize(None)
+            if len(d):
+                out[t] = d
+        except Exception:
+            pass
+    return out
+
+
+def es_plot_config(mobile: bool, touch: bool) -> dict:
+    if mobile and not touch:
+        return {"staticPlot": True}  # sin interacción: el dedo siempre hace scroll de la página
+    if mobile:
+        return {"displayModeBar": False, "scrollZoom": False}
+    return {"displayModeBar": "hover", "scrollZoom": False,
+            "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d", "toImage"]}
+
+
+def es_candle_fig(df, end, start, candles, mobile):
+    """Velas con medias de 50 y 200 sesiones (sobre cierres diarios) y sus cruces, hasta la fecha `end`."""
+    d = df.loc[:end]
+    if len(d) < 5:
+        return None
+    close = d["Close"]
+    ma50, ma200 = close.rolling(50).mean(), close.rolling(200).mean()
+    view, m50v, m200v = d.loc[start:], ma50.loc[start:], ma200.loc[start:]
+    diff = ma50 - ma200
+    prev = diff.shift()
+    up = diff[(diff > 0) & (prev <= 0)].loc[start:].index
+    down = diff[(diff < 0) & (prev >= 0)].loc[start:].index
+    if candles == "Semanales":
+        agg = {"Open": "first", "High": "max", "Low": "min", "Close": "last"}
+        view = view.resample("W-FRI").agg(agg).dropna()
+        m50v = m50v.resample("W-FRI").last().reindex(view.index)
+        m200v = m200v.resample("W-FRI").last().reindex(view.index)
+    if view.empty:
+        return None
+    fig = go.Figure()
+    fig.add_trace(go.Candlestick(
+        x=view.index, open=view["Open"], high=view["High"], low=view["Low"], close=view["Close"],
+        name="Precio", increasing_line_color=GREEN_HEX, increasing_fillcolor=GREEN_HEX,
+        decreasing_line_color=RED_HEX, decreasing_fillcolor=RED_HEX,
+    ))
+    fig.add_trace(go.Scatter(x=view.index, y=m50v, mode="lines", name="Media 50",
+                             line=dict(color="#EF9F27", width=1.6)))
+    fig.add_trace(go.Scatter(x=view.index, y=m200v, mode="lines", name="Media 200",
+                             line=dict(color="#378ADD", width=1.6)))
+    for xs, label, symbol, cl in ((up, "Cruce dorado", "triangle-up", GREEN_HEX),
+                                  (down, "Cruce de la muerte", "triangle-down", RED_HEX)):
+        if len(xs):
+            fig.add_trace(go.Scatter(
+                x=xs, y=ma50.loc[xs], mode="markers", name=label,
+                marker=dict(symbol=symbol, size=11, color=cl, line=dict(width=1, color="white")),
+            ))
+    fig.update_layout(
+        height=480 if mobile else 560, margin=dict(l=6, r=6, t=8, b=6), showlegend=False,
+        hovermode="x unified", xaxis_rangeslider_visible=False, dragmode=False if mobile else "pan",
+    )
+    fig.update_xaxes(automargin=True, fixedrange=mobile)
+    fig.update_yaxes(automargin=True, side="right", fixedrange=True)
+    if candles == "Diarias":
+        fig.update_xaxes(rangebreaks=[dict(bounds=["sat", "mon"])])  # sin huecos de fin de semana
+    return fig
+
+
 def detail_es(idx: int):
     sector = ES_SECTORS[idx]
     mobile = is_mobile()
@@ -1570,23 +1648,27 @@ def detail_es(idx: int):
     except Exception as e:
         st.error(f"No se pudieron descargar los precios: {e}")
         return
+    default_candles = "Semanales" if mobile else "Diarias"
     c1, c2 = st.columns(2)
     window = c1.segmented_control("Ventana de tiempo", list(WINDOWS), default="1A", key="ventana_es") or "1A"
-    with c2:
+    candles = c2.segmented_control("Tipo de vela", ["Diarias", "Semanales"], default=default_candles,
+                                   key="velas_es") or default_candles
+    c3, _c4 = st.columns(2)
+    with c3:
         asof = pick_date("Fecha de análisis", max(full.index[0].date() + timedelta(days=366), ES_MIN_DATE),
                          today, "fecha_es_g")
     px = full.loc[:pd.Timestamp(asof)]
     end = px.index[-1]
     if end != full.index[-1]:
-        st.info(f"Estás viendo el gráfico hasta el {end:%d/%m/%Y}, no la situación actual.")
+        st.info(f"Estás viendo los gráficos hasta el {end:%d/%m/%Y}, no la situación actual.")
     if asof < ES_PUIG_DATE:
         st.warning("Antes del 22/07/2024 el IBEX 35 incluía a Meliá y no a Puig. El panel usa la composición actual, "
                    "así que para esta fecha es aproximado.")
     touch = True
     if mobile:
         touch = st.toggle(
-            "Ver valores al tocar el gráfico", value=False, key="tocar_es",
-            help="Desactivado, el gráfico no bloquea el scroll de la página. Si lo activas, tocar el gráfico "
+            "Ver valores al tocar los gráficos", value=False, key="tocar_es",
+            help="Desactivado, los gráficos no bloquean el scroll de la página. Si lo activas, tocar un gráfico "
                  "muestra los valores, pero en algunos móviles puede impedir hacer scroll sobre él.",
         )
 
@@ -1603,8 +1685,6 @@ def detail_es(idx: int):
     v0 = value_at(V, start)
     n = V / v0 * 100
     ma50, ma200 = n.rolling(50).mean(), n.rolling(200).mean()
-    ib = px["^IBEX"].loc[V.index[0]:]
-    ibn = ib / value_at(ib, start) * 100
     view = n.loc[start:]
     ret_w = view.iloc[-1] - 100
     diff = ma50 - ma200
@@ -1615,8 +1695,6 @@ def detail_es(idx: int):
 
     fig = go.Figure()
     fig.add_trace(go.Scatter(x=view.index, y=view, mode="lines", name="Sector", line=dict(color=colr, width=2.2)))
-    fig.add_trace(go.Scatter(x=ibn.loc[start:].index, y=ibn.loc[start:], mode="lines", name="IBEX 35",
-                             line=dict(color="#808080", width=1.2)))
     fig.add_trace(go.Scatter(x=ma50.loc[start:].index, y=ma50.loc[start:], mode="lines", name="Media 50",
                              line=dict(color="#EF9F27", width=1.6)))
     fig.add_trace(go.Scatter(x=ma200.loc[start:].index, y=ma200.loc[start:], mode="lines", name="Media 200",
@@ -1634,27 +1712,19 @@ def detail_es(idx: int):
     )
     fig.update_xaxes(automargin=True, fixedrange=mobile, rangebreaks=[dict(bounds=["sat", "mon"])])
     fig.update_yaxes(automargin=True, side="right", fixedrange=True)
-    if mobile and not touch:
-        config = {"staticPlot": True}
-    elif mobile:
-        config = {"displayModeBar": False, "scrollZoom": False}
-    else:
-        config = {"displayModeBar": "hover", "scrollZoom": False,
-                  "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d", "toImage"]}
+    config = es_plot_config(mobile, touch)
+    legend = ("<div class='lg2'>"
+              "<span><i style='background:#EF9F27'></i>Media 50</span>"
+              "<span><i style='background:#378ADD'></i>Media 200</span>"
+              f"<span style='color:{GREEN_HEX}'>▲ Cruce dorado</span>"
+              f"<span style='color:{RED_HEX}'>▼ Cruce de la muerte</span></div>")
+
     sec("Gráfico de la cesta del sector", "base 100 al inicio de la ventana", "es_grafico")
-    st.markdown(
-        "<div class='lg2'>"
-        f"<span><i style='background:{colr}'></i>Sector</span>"
-        "<span><i style='background:#808080'></i>IBEX 35</span>"
-        "<span><i style='background:#EF9F27'></i>Media 50</span>"
-        "<span><i style='background:#378ADD'></i>Media 200</span>"
-        f"<span style='color:{GREEN_HEX}'>▲ Cruce dorado</span>"
-        f"<span style='color:{RED_HEX}'>▼ Cruce de la muerte</span></div>",
-        unsafe_allow_html=True,
-    )
-    st.plotly_chart(fig, config=config)
+    st.markdown(f"<div class='lg2'><span><i style='background:{colr}'></i>Sector</span></div>" + legend,
+                unsafe_allow_html=True)
+    st.plotly_chart(fig, config=config, key="es_cesta")
     if len(used) < len(tickers):
-        faltan = [names_ for t, names_, sct, _ in IBEX35 if t in tickers and t not in used]
+        faltan = [nm for t, nm, _, _ in IBEX35 if t in tickers and t not in used]
         st.caption("No entran en la cesta por no cotizar aún al inicio del periodo de cálculo: " + ", ".join(faltan) + ".")
 
     last_v, m50, m200 = float(view.iloc[-1]), ma50.iloc[-1], ma200.iloc[-1]
@@ -1662,43 +1732,41 @@ def detail_es(idx: int):
     dist = lambda m: f"{fmt((last_v / m - 1) * 100)}%" if pd.notna(m) else "—"  # noqa: E731
     sec("Dónde está la cesta")
     st.markdown(grid([
-        card("Rendimiento en la ventana", f"{fmt(ret_w)}%", f"IBEX 35: {fmt(ibn.iloc[-1] - 100)}%"),
+        card("Rendimiento en la ventana", f"{fmt(ret_w)}%", f"Desde el {view.index[0]:%d/%m/%Y}"),
         card("Media 50", fmt(m50, 1, False) if pd.notna(m50) else "—", f"Cesta {dist(m50)} respecto a ella"),
         card("Media 200", fmt(m200, 1, False) if pd.notna(m200) else "—", f"Cesta {dist(m200)} respecto a ella"),
         card("Media 50 vs 200", f"{fmt((m50 / m200 - 1) * 100)}%" if ok else "—", "Diferencia entre las dos medias"),
     ], "cards"), unsafe_allow_html=True)
 
-    # empresas del sector
+    # ---- una gráfica de velas grande por empresa, ordenadas por peso
     names_by = {t: nm for t, nm, _, _ in IBEX35}
-    price_end = {t: float(px[es_col(px, t)].iloc[-1]) for t in used}
-    caps = {t: S[t] * price_end[t] for t in used}
+    cols_by = {t: es_col(px, t) for t in used}
+    caps = {t: S[t] * float(px[cols_by[t]].iloc[-1]) for t in used}
     all_caps = sum(S[t] * float(px[es_col(px, t)].iloc[-1]) for t, *_ in IBEX35 if t in S and es_col(px, t)) or 1.0
     sec_cap = sum(caps.values()) or 1.0
-    ref_line = ((n.loc[start:] / 100) - 1) * 100
-    dates = ref_line.index
-    sec("Las empresas del sector", "peso aproximado en el sector", "es_empresas")
-    tiles = []
-    for t in sorted(used, key=lambda x: caps[x], reverse=True):
-        c = es_col(px, t)
-        p0 = value_at(px, start)[c]
-        ser = ((px[c].loc[dates] / p0) - 1) * 100
-        vals, ref_vals = ser.tolist(), ref_line.tolist()
-        if dates[0] > start:
-            vals, ref_vals = [0.0] + vals, [0.0] + ref_vals
-        rr = vals[-1]
-        cc = GREEN_HEX if rr >= 0 else RED_HEX
-        allv = vals + ref_vals
-        pad = (max(allv) - min(allv)) * 0.1 or 1.0
-        uri = sparkline_uri(vals, ref_vals, min(allv) - pad, max(allv) + pad, cc)
-        tiles.append(
-            "<div class='tile' style='background:rgba(128,128,128,.12)'>"
-            f"<div class='n'>{names_by[t]}</div>"
-            f"<div class='d'>{caps[t] / sec_cap * 100:.0f}% del sector · {caps[t] / all_caps * 100:.1f}% del IBEX</div>"
-            f"<img class='spark' src='{uri}' alt='Evolución de {names_by[t]}'/>"
-            f"<div class='bt'><span class='gp'>{window}</span><span class='v' style='color:{cc}'>{fmt(rr)}%</span></div>"
-            "</div>"
+    order = sorted(used, key=lambda x: caps[x], reverse=True)
+    sec("Las empresas del sector", "velas con medias de 50 y 200, ordenadas por peso", "es_empresas")
+    st.markdown(legend, unsafe_allow_html=True)
+    ohlc = es_ohlc(tuple(order))
+    sat_w = {"6M": 20, "1A": 35, "2A": 50, "3A": 60}.get(window, 35)
+    for t in order:
+        dfc = ohlc.get(t)
+        fig_c = es_candle_fig(dfc, end, start, candles, mobile) if dfc is not None else None
+        sr = dfc["Close"].loc[:end] if dfc is not None else None
+        rr = (float(sr.iloc[-1]) / float(value_at(sr, start)) - 1) * 100 if sr is not None and len(sr) else None
+        chip = (f"<span class='chip' style='background:{tile_color(rr, sat_w)}'>{window}: {fmt(rr)}%</span>"
+                if rr is not None else "")
+        st.markdown(
+            f"<div class='sec' style='margin-top:1.2rem'><span class='t' style='opacity:1;font-weight:600;"
+            f"font-size:1rem'>{names_by[t]}</span>"
+            f"<span class='r'>{caps[t] / sec_cap * 100:.0f}% del sector · {caps[t] / all_caps * 100:.1f}% del IBEX</span>"
+            f"{chip}</div>",
+            unsafe_allow_html=True,
         )
-    st.markdown(grid(tiles, "tiles"), unsafe_allow_html=True)
+        if fig_c is None:
+            st.caption("No se pudieron cargar las velas de esta empresa.")
+        else:
+            st.plotly_chart(fig_c, config=config, key=f"es_velas_{t}")
     st.markdown(
         "<div class='note' style='text-align:center;margin-top:18px'>"
         "Pesos aproximados. Herramienta de seguimiento y aprendizaje; no es asesoramiento financiero.</div>",
@@ -1786,7 +1854,8 @@ def dashboard_es():
             rtxt = f"{fmt(d['ret'])}%" if d["ret"] is not None else "—"
             rows += (f"<tr><td>{names[t]}{'*' if dudoso[t] else ''}</td>"
                      f"<td class='r'>{d['cap'] / sec_cap * 100:.0f}%</td>"
-                     f"<td class='r' style='color:{colr}'>{rtxt}</td></tr>")
+                     f"<td class='r'><span class='pc' style='background:{PILL_GREEN if (d['ret'] or 0) >= 0 else PILL_RED}'>"
+                     f"{rtxt}</span></td></tr>")
         head = f"<tr><td></td><td class='r' style='opacity:.6'>peso</td><td class='r' style='opacity:.6'>{period}</td></tr>"
         return (f"<details class='emp'><summary>▾ Empresas ({len(items)})</summary>"
                 f"<table>{head}{rows}</table></details>")
