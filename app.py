@@ -50,7 +50,7 @@ SATURATION = {"1S": 4, "1M": 8, "3M": 15, "6M": 20, "YTD": 25, "1A": 35}
 
 GREEN, RED, GREY = (99, 153, 34), (226, 75, 74), (128, 128, 128)
 GREEN_HEX, RED_HEX = "#639922", "#E24B4A"
-PILL_GREEN, PILL_RED = "#3F7D1A", "#C23B3A"  # fondos con texto blanco legible sobre cualquier color
+BRIGHT_GREEN, BRIGHT_RED = "#4ADE80", "#F87171"  # números sobre el fondo oscuro del desplegable de empresas
 
 CSS = """
 <style>
@@ -102,9 +102,8 @@ a.tile:hover{filter:brightness(1.1)}
 .chg td{padding:4px 6px;border-top:1px solid rgba(128,128,128,.2)}
 .tile a.tl{display:block;text-decoration:none!important;color:inherit!important}
 .emp summary{cursor:pointer;font-size:.72rem;opacity:.85;margin-top:6px}
-.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px;background:rgba(128,128,128,.28);border-radius:6px}
-.emp .pc{display:inline-block;padding:1px 7px;border-radius:6px;color:#fff;font-weight:600}
-.emp td{padding:3px 6px;border-top:1px solid rgba(128,128,128,.25)}
+.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px;background:#1f2937;color:#e5e7eb;border-radius:6px}
+.emp td{padding:3px 6px;border-top:1px solid rgba(255,255,255,.12)}
 .emp td.r{text-align:right;font-weight:600;white-space:nowrap;padding-left:6px}
 
 @media (min-width:700px){
@@ -1854,8 +1853,7 @@ def dashboard_es():
             rtxt = f"{fmt(d['ret'])}%" if d["ret"] is not None else "—"
             rows += (f"<tr><td>{names[t]}{'*' if dudoso[t] else ''}</td>"
                      f"<td class='r'>{d['cap'] / sec_cap * 100:.0f}%</td>"
-                     f"<td class='r'><span class='pc' style='background:{PILL_GREEN if (d['ret'] or 0) >= 0 else PILL_RED}'>"
-                     f"{rtxt}</span></td></tr>")
+                     f"<td class='r' style='color:{BRIGHT_GREEN if (d['ret'] or 0) >= 0 else BRIGHT_RED}'>{rtxt}</td></tr>")
         head = f"<tr><td></td><td class='r' style='opacity:.6'>peso</td><td class='r' style='opacity:.6'>{period}</td></tr>"
         return (f"<details class='emp'><summary>▾ Empresas ({len(items)})</summary>"
                 f"<table>{head}{rows}</table></details>")
