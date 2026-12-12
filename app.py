@@ -50,7 +50,6 @@ SATURATION = {"1S": 4, "1M": 8, "3M": 15, "6M": 20, "YTD": 25, "1A": 35}
 
 GREEN, RED, GREY = (99, 153, 34), (226, 75, 74), (128, 128, 128)
 GREEN_HEX, RED_HEX = "#639922", "#E24B4A"
-BRIGHT_GREEN, BRIGHT_RED = "#4ADE80", "#F87171"  # números sobre el fondo oscuro del desplegable de empresas
 
 CSS = """
 <style>
@@ -102,8 +101,9 @@ a.tile:hover{filter:brightness(1.1)}
 .chg td{padding:4px 6px;border-top:1px solid rgba(128,128,128,.2)}
 .tile a.tl{display:block;text-decoration:none!important;color:inherit!important}
 .emp summary{cursor:pointer;font-size:.72rem;opacity:.85;margin-top:6px}
-.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px;background:#1f2937;color:#e5e7eb;border-radius:6px}
-.emp td{padding:3px 6px;border-top:1px solid rgba(255,255,255,.12)}
+.emp table{width:100%;font-size:.72rem;border-collapse:collapse;margin-top:4px}
+.emp td{padding:3px 6px;border-top:1px solid rgba(128,128,128,.3)}
+.emp td.rn{text-align:right;font-weight:600;white-space:nowrap;padding:3px 8px;background:#1f2937;border-radius:5px}
 .emp td.r{text-align:right;font-weight:600;white-space:nowrap;padding-left:6px}
 
 @media (min-width:700px){
@@ -280,6 +280,15 @@ def tile_color(x: float, sat: float) -> str:
     target = GREEN if x >= 0 else RED
     r, g, b = (round(c0 + (c1 - c0) * p) for c0, c1 in zip(GREY, target))
     return f"rgba({r},{g},{b},{0.18 + 0.62 * p:.2f})"
+
+
+def num_color(x: float, sat: float) -> str:
+    """Color de texto para cifras sobre fondo oscuro: gris claro en 0 y verde o rojo cada vez más vivo hasta ±sat
+    (la misma escala que el mapa de calor)."""
+    p = min(abs(x) / sat, 1)
+    target = (74, 222, 128) if x >= 0 else (248, 113, 113)
+    r, g, b = (round(c0 + (c1 - c0) * p) for c0, c1 in zip((190, 196, 206), target))
+    return f"rgb({r},{g},{b})"
 
 
 BLUE, AMBER = (55, 138, 221), (239, 159, 39)
@@ -1853,7 +1862,8 @@ def dashboard_es():
             rtxt = f"{fmt(d['ret'])}%" if d["ret"] is not None else "—"
             rows += (f"<tr><td>{names[t]}{'*' if dudoso[t] else ''}</td>"
                      f"<td class='r'>{d['cap'] / sec_cap * 100:.0f}%</td>"
-                     f"<td class='r' style='color:{BRIGHT_GREEN if (d['ret'] or 0) >= 0 else BRIGHT_RED}'>{rtxt}</td></tr>")
+                     f"<td class='rn' style='color:{num_color(d['ret'], sat) if d['ret'] is not None else '#9CA3AF'}'>"
+                     f"{rtxt}</td></tr>")
         head = f"<tr><td></td><td class='r' style='opacity:.6'>peso</td><td class='r' style='opacity:.6'>{period}</td></tr>"
         return (f"<details class='emp'><summary>▾ Empresas ({len(items)})</summary>"
                 f"<table>{head}{rows}</table></details>")
