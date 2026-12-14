@@ -23,7 +23,7 @@ st.set_page_config(page_title="Sectores S&P 500", page_icon="📊", layout="wide
 # ---------------------------------------------------------------- configuración
 # ticker, nombre, qué incluye, grupo del ciclo
 SECTORS = [
-    ("XLK", "Tecnología", "Software, chips", "otro"),
+    ("XLK", "Tecnología", "Software, chips", "ciclico"),
     ("XLC", "Comunicaciones", "Telecom, redes, medios", "otro"),
     ("XLY", "Consumo discrecional", "Coches, ropa, ocio", "ciclico"),
     ("XLF", "Finanzas", "Bancos, seguros", "ciclico"),
@@ -33,7 +33,7 @@ SECTORS = [
     ("XLV", "Salud", "Farma, hospitales", "defensivo"),
     ("XLP", "Consumo básico", "Alimentación, higiene", "defensivo"),
     ("XLU", "Servicios públicos", "Luz, agua, gas", "defensivo"),
-    ("XLE", "Energía", "Petróleo, gas", "otro"),
+    ("XLE", "Energía", "Petróleo, gas", "ciclico"),
 ]
 TICKERS = [s[0] for s in SECTORS]
 NAME = {s[0]: s[1] for s in SECTORS}
@@ -149,7 +149,7 @@ a.tile:hover{filter:brightness(1.1)}
 # ---------------------------------------------------------------- datos
 @st.cache_data(ttl=1500, show_spinner="Descargando precios…")
 def load_prices() -> pd.DataFrame:
-    tickers = TICKERS + [BENCH, "^VIX"]
+    tickers = TICKERS + [BENCH, "^VIX", "CL=F", "HG=F", "GC=F"]  # + petróleo, cobre y oro (opcionales)
     df = yf.download(tickers, period="6y", auto_adjust=True, progress=False)["Close"]
     df.index = pd.to_datetime(df.index).tz_localize(None)
     df = df.dropna(axis=1, how="all").dropna(how="all").ffill()
@@ -364,7 +364,7 @@ INFO = {
         ("md", "**Dónde:** *P discrecional* es el precio de cierre del ETF de consumo discrecional y *P básico*, el del ETF de consumo básico. El valor del ratio en sí no importa (depende de los precios de los dos ETFs); lo que importa es su **cambio en el periodo**, que aparece bajo la cifra. A veces gira antes que el mercado, pero no siempre acierta.\n\nSe colorea con el método del mapa de calor: gris si no cambia y verde o rojo más intenso cuanto mayor es el cambio, hasta ±2% (1S), ±4% (1M), ±7% (3M), ±10% (6M), ±12% (YTD) y ±17% (1A). Si el cambio supera un cuarto de ese umbral, el nivel dice *Más apetito por riesgo* (sube) o *Más cautela* (baja)."),
     ],
     "mapa": [
-        ("md", "Cada casilla es un sector del S&P 500 con lo que ha subido o bajado en el periodo elegido. Cada sector se sigue con un ETF de SPDR, un fondo que replica ese sector. **Toca una casilla para abrir el gráfico de velas de ese sector.**\n\n**Cíclico / Defensivo / Otro:** etiqueta de cada casilla según la clasificación simplificada del panel, la misma de la vista de ciclo. Tecnología, comunicaciones, inmobiliario y energía aparecen como *Otro* porque no entran en ninguno de los dos grupos.\n\n**Ver tendencias:** el interruptor cambia las casillas por gráficas pequeñas. Cada línea muestra lo que ha subido o bajado el sector desde el inicio del periodo, empezando en 0 % (línea discontinua), con el S&P 500 en gris como referencia. Por defecto cada gráfica tiene su propia escala vertical, para ver bien la forma de la tendencia: la altura no es comparable entre sectores y el porcentaje da la magnitud. Con *Misma escala para todos* sí se pueden comparar en altura, pero las de los sectores que casi no se mueven quedan casi planas. Con *Ver qué pasó después*, la línea continúa más tenue tras la fecha de análisis."),
+        ("md", "Cada casilla es un sector del S&P 500 con lo que ha subido o bajado en el periodo elegido. Cada sector se sigue con un ETF de SPDR, un fondo que replica ese sector. **Toca una casilla para abrir el gráfico de velas de ese sector.**\n\n**Cíclico / Defensivo / Otro:** etiqueta de cada casilla según la clasificación simplificada del panel, la misma de la vista de ciclo. Comunicaciones e inmobiliario aparecen como *Otro* porque la fuente del modelo no los asigna a ninguna fase del ciclo y no entran en ninguno de los dos grupos.\n\n**Ver tendencias:** el interruptor cambia las casillas por gráficas pequeñas. Cada línea muestra lo que ha subido o bajado el sector desde el inicio del periodo, empezando en 0 % (línea discontinua), con el S&P 500 en gris como referencia. Por defecto cada gráfica tiene su propia escala vertical, para ver bien la forma de la tendencia: la altura no es comparable entre sectores y el porcentaje da la magnitud. Con *Misma escala para todos* sí se pueden comparar en altura, pero las de los sectores que casi no se mueven quedan casi planas. Con *Ver qué pasó después*, la línea continúa más tenue tras la fecha de análisis."),
         ("tex", r"\text{Rendimiento} = \left(\frac{P_{\text{final}}}{P_{\text{inicio}}} - 1\right) \times 100"),
         ("md", "**Dónde:**\n- **P final:** último precio disponible en la fecha de análisis.\n- **P inicio:** último cierre en la fecha de inicio del periodo (hace 7 días, 1, 3, 6 o 12 meses; en YTD, el último cierre del año anterior).\n- El × 100 convierte el resultado en %.\n- Los precios están ajustados por dividendos, así que el resultado incluye lo que reparten.\n\n**Color:** el gris es 0%. Cuanto más se aleja de 0, más intenso es el verde (sube) o el rojo (baja), hasta llegar al color máximo en un umbral que depende del periodo."),
         ("tex", r"\text{intensidad} = \min\left(\frac{|\text{rendimiento}|}{\text{umbral}}, 1\right)"),
@@ -376,10 +376,10 @@ INFO = {
         ("md", "**Dónde:** *rendim. del sector* y *rendim. del S&P 500* son lo que ha subido o bajado cada uno en el mismo periodo (en %), calculado como en el mapa de calor.\n\nSe expresa en **puntos porcentuales (pp)**, no en %. Ejemplo: si el sector sube un 5% y el S&P 500 un 3%, su fuerza relativa es +2 pp.\n\nPositivo (verde): va mejor que el mercado. Negativo (rojo): va peor. Un sector puede subir y aun así salir en rojo si sube menos que el mercado. La longitud de las barras se escala respecto al valor más grande."),
     ],
     "ciclo": [
-        ("md", "Agrupa sectores según su sensibilidad a la economía y compara el rendimiento medio de cada grupo.\n\n- **Cíclicos** (rinden mejor cuando la economía va bien): consumo discrecional, finanzas, industria y materiales.\n- **Defensivos** (aguantan mejor en las crisis): consumo básico, salud y servicios públicos."),
-        ("tex", r"\overline{r}_{\text{cíclicos}} = \frac{r_{XLY} + r_{XLF} + r_{XLI} + r_{XLB}}{4}"),
+        ("md", "Agrupa sectores según su sensibilidad al ciclo económico y compara el rendimiento medio de cada grupo.\n\n- **Cíclicos** (dependen de que la economía vaya bien): tecnología, consumo discrecional, finanzas, industria, materiales y energía.\n- **Defensivos** (aguantan mejor en las crisis): consumo básico, salud y servicios públicos.\n- **Otro:** comunicaciones e inmobiliario, que la fuente no asigna a ninguna fase del ciclo.\n\n**Por qué esta agrupación (y sus límites):** la página de StockCharts no habla de «cíclicos» ni de «defensivos»: describe qué sectores lideran en cada momento. Tecnología y consumo discrecional lideran el inicio de una subida; materiales y energía, cerca del techo; el giro llega cuando el liderazgo pasa de energía a consumo básico; y en la contracción, con los tipos a la baja, se benefician las empresas de servicios públicos y los bancos. La agrupación es **una interpretación mía** a partir de eso: en cíclicos están los sectores que lideran el inicio o el final de la subida, y en defensivos consumo básico, salud y servicios públicos por convención habitual. Dos matices: la fuente asocia a los bancos con la contracción, no con la expansión, así que finanzas es discutible como cíclico; y no menciona salud, industria, comunicaciones ni inmobiliario. Es una simplificación basada en un modelo teórico, no una ley."),
+        ("tex", r"\overline{r}_{\text{cíclicos}} = \frac{r_{XLK} + r_{XLY} + r_{XLF} + r_{XLI} + r_{XLB} + r_{XLE}}{6}"),
         ("tex", r"\overline{r}_{\text{defensivos}} = \frac{r_{XLP} + r_{XLV} + r_{XLU}}{3}"),
-        ("md", "**Dónde:** *r* es el rendimiento en el periodo (en %) del ETF de cada sector, y el nombre de abajo indica cuál: XLY es consumo discrecional, XLF finanzas, XLI industria, XLB materiales, XLP consumo básico, XLV salud y XLU servicios públicos. La barra sobre la *r* indica que es una media, y se divide entre 4 y entre 3 porque ese es el número de sectores de cada grupo.\n\nEs una media simple: todos los sectores pesan lo mismo. Si la de los cíclicos es mayor o igual, aparece **modo confianza**; si es menor, **modo cautela**. Tecnología, comunicaciones, inmobiliario y energía no entran en ninguno de los dos grupos. Es una simplificación: orienta, no predice."),
+        ("md", "**Dónde:** *r* es el rendimiento en el periodo (en %) del ETF de cada sector, y el nombre de abajo indica cuál: XLK es tecnología, XLY consumo discrecional, XLF finanzas, XLI industria, XLB materiales, XLE energía, XLP consumo básico, XLV salud y XLU servicios públicos. La barra sobre la *r* indica que es una media, y se divide entre 6 y entre 3 porque ese es el número de sectores de cada grupo.\n\nEs una media simple: todos los sectores pesan lo mismo. Si la de los cíclicos es mayor o igual, aparece **modo confianza**; si es menor, **modo cautela**. Orienta, no predice.\n\n**Para qué sirve:** es un termómetro de apetito por el riesgo. Cuando mandan los cíclicos, el mercado suele estar confiado; cuando mandan los defensivos, cauteloso.\n\n**Fuente:** [StockCharts: Sector Rotation Analysis](https://chartschool.stockcharts.com/table-of-contents/market-analysis/sector-rotation-analysis)."),
     ],
     "grafico": [
         ("md", "Cada **vela** resume un periodo (un día o una semana) con cuatro precios: apertura, máximo, mínimo y cierre. Si cierra por encima de donde abrió, es verde; si cierra por debajo, es roja. El cuerpo va de la apertura al cierre y las mechas llegan hasta el máximo y el mínimo."),
@@ -422,6 +422,23 @@ INFO["es_empresas"] = [
 INFO["es_estado"] = [
     (k, t.replace(r"S\&P 500", "IBEX 35").replace("S&P 500", "IBEX 35").split("\n\nCon **Ver")[0])
     for k, t in INFO["estado"]
+]
+
+
+INFO["macro"] = INFO["macro"] + [
+    ("md", "**Materias primas (petróleo, cobre y oro):** en el ciclo económico ideal de StockCharts (basado en el trabajo de Martin Pring), las materias primas giran al alza cuando la economía se recupera, siguen fuertes en plena expansión, tocan techo *después* que la bolsa y caen cuando la economía se deteriora. Por eso se miran junto a las acciones y los bonos: ayudan a situar el momento del ciclo. El **petróleo** (WTI, el de referencia en EE. UU.) y el **cobre** se usan a menudo como termómetros de la demanda industrial, y el **oro** como refugio. Aquí se muestra su precio y cuánto ha cambiado en el periodo, coloreado como el mapa de calor (verde si sube, rojo si baja). El color solo indica la dirección: que suban o bajen no es bueno ni malo por sí mismo, depende de si eres productor o consumidor."),
+    ("tex", r"\text{Cambio} = \left(\frac{P_{\text{final}}}{P_{\text{inicio}}} - 1\right) \times 100"),
+    ("md", "**Dónde:** *P final* es el último precio disponible y *P inicio*, el precio al comenzar el periodo elegido. El × 100 lo expresa en %. El nivel *Sube* o *Baja* aparece si el cambio supera un cuarto del umbral de color del periodo; si no, *Sin cambio claro*.\n\n**Fuentes:** [StockCharts: Sector Rotation Analysis](https://chartschool.stockcharts.com/table-of-contents/market-analysis/sector-rotation-analysis) (el ciclo y el papel de las materias primas) y, para profundizar, el libro *Trading with Intermarket Analysis* de John Murphy, que la propia página recomienda. Datos: Yahoo Finance (futuros CL=F, HG=F y GC=F)."),
+]
+INFO["perf"] = [
+    ("md", "**Qué es:** una línea por sector, todas empezando en 0 % el primer día del periodo, que muestra cuánto ha subido o bajado cada una desde entonces. El mapa de calor es una foto del resultado final; este gráfico enseña el recorrido.\n\n**Para qué sirve:** en la rotación sectorial lo importante es *cuándo* un sector empieza a liderar o a quedarse atrás. En las líneas se ve el momento en que una adelanta a otra y si el mercado se apoya en unos sectores u otros (por ejemplo, tecnología y consumo discrecional al inicio de una subida, o materiales y energía cerca de un techo, según el modelo de StockCharts).\n\n**Destacados / Todos:** *Destacados* pinta los 3 mejores en verde y los 3 peores en rojo y deja el resto en gris, para que se lea bien en el móvil; *Todos* dibuja todos los sectores con colores distintos. La línea discontinua gris es el índice de referencia. Bajo el título, la leyenda ordena los sectores de mejor a peor."),
+    ("tex", r"r_i(t) = \left(\frac{P_i(t)}{P_i(\text{inicio})} - 1\right) \times 100"),
+    ("md", "**Dónde:** *r i (t)* es el rendimiento acumulado del sector *i* el día *t* (en %); *P i (t)* es el precio de cierre de su ETF ese día; y *P i (inicio)* es el cierre en la fecha de inicio del periodo, el mismo que usa el mapa de calor. Por eso todas las líneas empiezan en 0 %. Con «ver qué pasó después», el tramo posterior a la fecha de análisis va con línea de puntos y más tenue.\n\n**Fuente de la idea:** el *PerfChart* de StockCharts, que se usa para comparar el rendimiento relativo de los sectores en techos y suelos del mercado ([StockCharts: Sector Rotation Analysis](https://chartschool.stockcharts.com/table-of-contents/market-analysis/sector-rotation-analysis)). Datos: ETFs sectoriales SPDR vía Yahoo Finance."),
+]
+INFO["es_perf"] = [
+    (k, t.replace("su ETF", "la cesta del sector").replace("ETFs sectoriales SPDR vía Yahoo Finance", "precios de las empresas del IBEX 35 vía Yahoo Finance, ponderadas como se explica en el mapa de calor")
+     .replace("de cada sector", "de cada sector"))
+    for k, t in INFO["perf"]
 ]
 
 
@@ -484,6 +501,72 @@ def sparkline_uri(vals, ref_vals, lo, hi, color, cut=None) -> str:
     svg = (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {W:.0f} {H:.0f}' "
            f"preserveAspectRatio='none'>{body}</svg>")
     return "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode()
+
+
+PERF_PALETTE = ["#378ADD", "#EF9F27", "#8E6BD8", "#17A2A2", "#D4537E", "#7A8B2F",
+                "#C77D2E", "#4F6FA3", "#B04A8F", "#2E9E6A", "#B8860B"]
+TOP_SHADES, BOTTOM_SHADES = ["#2E7D1E", "#639922", "#8BC34A"], ["#8E1B1B", "#C23B3A", "#E57373"]
+
+
+def perf_fig(cum, names, bench, mode, mobile, cut=None):
+    """Rendimiento acumulado (%) de varias series desde 0.
+
+    cum: DataFrame (índice = fechas, columnas = claves, valores = % acumulado). names: clave -> nombre.
+    mode: 'Destacados' (3 mejores en verde, 3 peores en rojo, el resto en gris) o 'Todos'.
+    cut: posición donde empieza lo posterior a la fecha de análisis (más tenue y de puntos).
+    Devuelve (figura, leyenda HTML ordenada de mejor a peor).
+    """
+    keys = [c for c in cum.columns if c != bench]
+    at = cum.iloc[cut] if cut is not None else cum.iloc[-1]
+    ranked = sorted(keys, key=lambda k: at[k], reverse=True)
+    colors = {}
+    if mode == "Todos":
+        for i, k in enumerate(ranked):
+            colors[k] = PERF_PALETTE[i % len(PERF_PALETTE)]
+    else:
+        top = ranked[:3]
+        bottom = [k for k in ranked[::-1][:3] if k not in top]
+        for i, k in enumerate(top):
+            colors[k] = TOP_SHADES[i]
+        for i, k in enumerate(bottom):
+            colors[k] = BOTTOM_SHADES[i]
+        for k in ranked:
+            colors.setdefault(k, "#9AA0A6")
+    fig = go.Figure()
+
+    def add_line(k, color, width, dash=None):
+        before = cum[k] if cut is None else cum[k].iloc[:cut + 1]
+        fig.add_trace(go.Scatter(x=before.index, y=before, mode="lines", name=names.get(k, k),
+                                 line=dict(color=color, width=width, dash=dash), hovertemplate="%{y:.1f}%"))
+        if cut is not None:
+            post = cum[k].iloc[cut:]
+            fig.add_trace(go.Scatter(x=post.index, y=post, mode="lines", showlegend=False, hoverinfo="skip",
+                                     opacity=0.45, line=dict(color=color, width=width, dash="dot")))
+
+    for k in ranked:  # primero los grises, para que los destacados queden por encima
+        if colors[k] == "#9AA0A6":
+            add_line(k, colors[k], 1.2)
+    for k in ranked:
+        if colors[k] != "#9AA0A6":
+            add_line(k, colors[k], 2.2)
+    if bench in cum.columns:
+        add_line(bench, "#808080", 2.0, "dash")
+    fig.add_shape(type="line", xref="paper", x0=0, x1=1, y0=0, y1=0,
+                  line=dict(color="rgba(128,128,128,.5)", width=1, dash="dash"))
+    if cut is not None:
+        xc = cum.index[cut]
+        fig.add_shape(type="line", x0=xc, x1=xc, xref="x", y0=0, y1=1, yref="paper",
+                      line=dict(color="rgba(128,128,128,.8)", width=1, dash="dash"))
+    fig.update_layout(height=440 if mobile else 520, margin=dict(l=6, r=6, t=8, b=6), showlegend=False,
+                      hovermode="x unified", xaxis_rangeslider_visible=False, dragmode=False if mobile else "pan")
+    fig.update_xaxes(automargin=True, fixedrange=mobile)
+    fig.update_yaxes(automargin=True, side="right", fixedrange=True, ticksuffix="%", tickformat=".0f")
+    items = "".join(
+        f"<span><i style='background:{colors[k]}'></i>{names.get(k, k)} {fmt(at[k])}%</span>" for k in ranked
+    )
+    if bench in cum.columns:
+        items += f"<span><i style='background:#808080'></i>{names.get(bench, bench)} {fmt(at[bench])}%</span>"
+    return fig, f"<div class='lg2'>{items}</div>"
 
 
 STATE_RANK = {"Rezagados": 0, "Mejorando": 1, "Debilitándose": 2, "Liderando": 3}
@@ -633,6 +716,19 @@ def dashboard():
         cards.append(card("Discrecional / básico", fmt(r_now, 2, False), f"{fmt(r_chg)}%",
                           aft(fmt(r_f, 2, False), f"{fmt((r_f / r_now - 1) * 100)}%") if after else "",
                           tile_color(r_chg, r_sat), r_lvl))
+    for tk, lbl in (("CL=F", "Petróleo (WTI, USD/barril)"), ("HG=F", "Cobre (USD/libra)"), ("GC=F", "Oro (USD/onza)")):
+        if tk not in prices or prices[tk].dropna().empty:
+            continue
+        c_now = float(prices[tk].dropna().iloc[-1])
+        c_ref = value_at(prices, ref)[tk]
+        if pd.isna(c_ref) or not c_ref:
+            continue
+        c_chg = (c_now / c_ref - 1) * 100
+        c_f = float(full[tk].dropna().loc[:fut_end].iloc[-1]) if after else None
+        c_lvl = "Sube" if c_chg >= sat / 4 else "Baja" if c_chg <= -sat / 4 else "Sin cambio claro"
+        cards.append(card(lbl, fmt(c_now, 2, False), f"{fmt(c_chg)}% en el periodo",
+                          aft(fmt(c_f, 2, False), f"{fmt((c_f / c_now - 1) * 100)}%") if after else "",
+                          tile_color(c_chg, sat), c_lvl))
     st.markdown(grid(cards, "cards macro"), unsafe_allow_html=True)
     st.markdown(
         "<div class='note'>Color según el nivel: verde normal o tranquilo, ámbar elevado, rojo alto o tensión, "
@@ -726,6 +822,25 @@ def dashboard():
             unsafe_allow_html=True,
         )
 
+    # --- rendimiento acumulado de todos los sectores (PerfChart de StockCharts)
+    sec("Rendimiento acumulado por sector", "todos desde 0 % al inicio del periodo", "perf")
+    perf_mode = st.segmented_control("Líneas", ["Destacados", "Todos"], default="Destacados",
+                                     key="perf_modo", label_visibility="collapsed") or "Destacados"
+    cols_p = TICKERS + [BENCH]
+    p_base = value_at(prices, ref)
+    p_hist = (prices[cols_p].loc[ref:] / p_base - 1) * 100
+    if p_hist.index[0] > ref:
+        p_hist = pd.concat([pd.DataFrame([[0.0] * len(cols_p)], index=[ref], columns=cols_p), p_hist])
+    p_cut = None
+    if after:
+        p_post = (full[cols_p].loc[last + pd.Timedelta(days=1):fut_end] / p_base - 1) * 100
+        if len(p_post):
+            p_cut = len(p_hist) - 1
+            p_hist = pd.concat([p_hist, p_post])
+    fig_p, legend_p = perf_fig(p_hist, {**NAME, BENCH: "S&P 500"}, BENCH, perf_mode, is_mobile(), p_cut)
+    st.markdown(legend_p, unsafe_allow_html=True)
+    st.plotly_chart(fig_p, config=es_plot_config(is_mobile(), False), key="perf_us")
+
     rel = {t: ret[t] - spy for t in TICKERS}
     # en pantallas grandes: fuerza relativa a la izquierda, ciclo y estados a la derecha;
     # en el móvil Streamlit apila las dos columnas
@@ -756,7 +871,7 @@ def dashboard():
         col = lambda v: GREEN_HEX if v >= 0 else RED_HEX  # noqa: E731
         st.markdown(grid([
             f"<div class='card'><div class='l'>Cíclicos</div><div class='v' style='color:{col(ci)}'>{fmt(ci)}%</div>"
-            "<div class='c'>Discrecional, finanzas, industria, materiales</div></div>",
+            "<div class='c'>Tecnología, discrecional, finanzas, industria, materiales, energía</div></div>",
             f"<div class='card'><div class='l'>Defensivos</div><div class='v' style='color:{col(de)}'>{fmt(de)}%</div>"
             "<div class='c'>Básico, salud, servicios públicos</div></div>",
         ]), unsafe_allow_html=True)
@@ -1033,37 +1148,64 @@ def detail(ticker: str):
 
 
 def resources():
-    with st.expander("Recursos y para aprender más"):
-        st.markdown("**Lecturas**")
+    with st.expander("Recursos, fuentes y para qué sirve cada bloque"):
+        st.markdown("**Para qué sirve cada bloque**")
         st.markdown(
-            "- [StockCharts ChartSchool: Sector Rotation Analysis](https://chartschool.stockcharts.com/table-of-contents/market-analysis/sector-rotation-analysis) (inglés): cómo se relaciona la rotación de sectores con el ciclo económico.\n"
+            "- **Mapa de calor y tendencias:** una foto de cuánto ha subido o bajado cada sector en el periodo, y cómo se "
+            "ha ido formando. Sirve para ver de un vistazo qué sectores tiran del mercado y cuáles se quedan atrás.\n"
+            "- **Rendimiento acumulado:** el recorrido de todos los sectores desde 0 %. Sirve para ver *cuándo* uno "
+            "adelanta a otro, que es la esencia de la rotación sectorial. Inspirado en el PerfChart de StockCharts.\n"
+            "- **Fuerza relativa y estado:** compara cada sector con el índice y mira si gana o pierde impulso "
+            "(Liderando, Debilitándose, Mejorando, Rezagados). Sirve para separar lo que sube porque sube todo de lo que "
+            "lo hace mejor que el mercado.\n"
+            "- **Vista de ciclo:** cíclicos frente a defensivos. Sirve de termómetro de confianza del mercado.\n"
+            "- **Contexto macro:** bonos, curva, inflación, VIX, ratio discrecional/básico y materias primas. Son las "
+            "piezas del ciclo económico que el modelo de StockCharts relaciona con la bolsa, y dan el entorno en el que "
+            "se mueven los sectores.\n"
+            "- **Gráfico de velas y medias:** el detalle de un sector o una empresa y su tendencia: sirve para ver si el "
+            "precio está por encima o por debajo de su media de 50 y de 200 sesiones.\n"
+            "- **Fecha de análisis y «ver qué pasó después»:** para estudiar el pasado: miras cómo estaba todo en una "
+            "fecha y después qué ocurrió.\n"
+            "- **Modo España:** lo mismo para los sectores del IBEX 35, con las empresas de cada uno. Con límites: pocas "
+            "empresas por sector, mucha concentración y la mayor parte de los ingresos fuera de España."
+        )
+        st.markdown("**Lecturas y fuentes de las ideas**")
+        st.markdown(
+            "- [StockCharts: Sector Rotation Analysis](https://chartschool.stockcharts.com/table-of-contents/market-analysis/sector-rotation-analysis) "
+            "(inglés): base del ciclo, la rotación, el ratio discrecional/básico, el PerfChart y las materias primas. Se apoya "
+            "en el trabajo de Martin Pring y recomienda *Trading with Intermarket Analysis*, de John Murphy.\n"
+            "- Alexiou y Tyagi (2020), [«Gauging the effectiveness of sector rotation strategies: evidence from the USA and Europe»](https://doi.org/10.1057/s41260-020-00161-6), "
+            "*Journal of Asset Management* ([copia abierta](https://dspace.lib.cranfield.ac.uk/handle/1826/15495)): "
+            "evidencia a favor de la rotación sectorial también en Europa.\n"
+            "- Stangl y Jacobsen, [«Sector Rotation over Business-Cycles»](https://es.scribd.com/document/54155014/Sector-Rotation-Over-Business-Cycles) "
+            "(Massey University): estudio crítico con datos de 1948 a 2006. Conviene leerlo como contrapunto.\n"
             "- [Clasificación sectorial de la Bolsa española (BME)](https://www.bolsasymercados.es/dam/descargas/exchange/renta-variable/clasificacion-sectorial-bme-renta-variable-es.pdf): los siete sectores de la bolsa española.\n"
             "- [STOXX: clasificación ICB](https://stoxx.com/stoxx-indices-incorporate-new-icb-framework/) (inglés): los supersectores del STOXX Europe 600.\n"
             "- FRED, fuente de los datos macro: [bono 10 años](https://fred.stlouisfed.org/series/DGS10), "
-            "[curva 10a-2a](https://fred.stlouisfed.org/series/T10Y2Y), [IPC](https://fred.stlouisfed.org/series/CPIAUCSL)."
+            "[curva 10a-2a](https://fred.stlouisfed.org/series/T10Y2Y), [IPC](https://fred.stlouisfed.org/series/CPIAUCSL). "
+            "Precios de ETFs, VIX y materias primas: Yahoo Finance."
+        )
+        st.markdown("**Fuentes del modo España**")
+        st.markdown(
+            "- Pesos de las 10 mayores: [ficha mensual del Amundi IBEX 35 UCITS ETF](https://www.amundietf.it/pdfDocuments/monthly-factsheet/FR0010655746/ITA/ITA/RETAIL/ETF).\n"
+            "- Pesos dentro de bancos y energía: fichas de BME de [IBEX 35 Bancos](https://www.bolsasymercados.es/dam/descargas/indices/factsheet-ibex-35-bancos-es.pdf) "
+            "y [IBEX 35 Energía](https://www.bolsasymercados.es/dam/descargas/indices/factsheet-ibex-35-energia-es.pdf).\n"
+            "- [Histórico de la composición del IBEX 35 (BME)](https://www.bolsasymercados.es/dam/descargas/indices/composicion-ibex-35-es-en.pdf) "
+            "y el contraste con [Wikipedia](https://en.wikipedia.org/wiki/IBEX_35).\n"
+            "- Negocio fuera de España: [Estrategias de Inversión](https://www.estrategiasdeinversion.com/actualidad/noticias/bolsa-espana/impuestos-e-ingresos-fuera-de-espana-que-empresas-n-602909) "
+            "y [EFE vía Valencia Plaza](https://valenciaplaza.com/valenciaplaza/cerca-de-la-mitad-de-las-empresas-del-ibex-35-paga-mas-impuestos-fuera-de-espana-que-dentro)."
         )
         st.markdown("**Fichas de cada sector en Investing.com**")
         st.markdown("\n".join(f"- [{NAME[t]} ({EN[t]})]({INVESTING[t]})" for t in TICKERS))
         st.markdown("**Herramientas de prueba**")
         st.markdown("- [Diagnóstico de datos del IBEX 35](?diag=ibex): comprueba que Yahoo Finance devuelve bien "
                     "precios, acciones y capital flotante de las 35 empresas.")
-        st.markdown("**Conceptos**")
-        st.markdown(
-            "- **Rendimiento acumulado** (en StockCharts, *PerfChart*): un gráfico con una línea por sector, todas "
-            "empezando en 0 % el mismo día, que muestra cuánto ha subido o bajado cada una desde entonces. El mapa de "
-            "calor es una foto del periodo; este gráfico enseña cuándo un sector adelanta a otro.\n"
-            "- **Ratio discrecional / básico:** ya está en el contexto macro; su botón ⓘ lo explica.\n"
-            "- **Fases del ciclo y sectores:** modelo teórico que relaciona qué sectores suelen liderar en cada fase "
-            "de la economía. Es una guía histórica, no una regla; la página de StockCharts lo explica con detalle."
-        )
         st.markdown("**Ideas para más adelante**")
         st.markdown(
-            "- Gráfico de rendimiento acumulado por sector desde una fecha.\n"
-            "- Tabla de sectores y fases del ciclo, con la fase que mejor encaja con el liderazgo actual.\n"
-            "- Revisar qué sectores cuentan como cíclicos (hoy tecnología y energía quedan fuera).\n"
-            "- Materias primas (petróleo, cobre, oro) junto a los bonos en el contexto macro.\n"
-            "- Modo España: contexto macro, vista de ciclo, página de cada empresa (gráfico de velas) "
-            "y «ver qué pasó después».\n"
+            "- Tabla de sectores y fases del ciclo, con la fase que mejor encaja con el liderazgo actual (la idea más "
+            "especulativa: el modelo es teórico y solo nombra 7 de los 11 sectores).\n"
+            "- Contexto macro de España: tipo del BCE, inflación, bono español (mensual) y euro frente a dólar.\n"
+            "- «Ver qué pasó después» en el modo España.\n"
             "- Versión europea del panel (STOXX 600 o MSCI Europe)."
         )
 
@@ -1951,6 +2093,16 @@ def dashboard_es():
                        + ". Puede ser un cambio reciente del IBEX (o un retraso o error de Wikipedia): conviene revisarlo.")
     except Exception:
         pass
+
+    sec("Rendimiento acumulado por sector", "todos desde 0 % al inicio del periodo", "es_perf")
+    perf_mode_es = st.segmented_control("Líneas", ["Destacados", "Todos"], default="Destacados",
+                                        key="perf_modo_es", label_visibility="collapsed") or "Destacados"
+    p_es = (lv.loc[ref:] / base - 1) * 100
+    if p_es.index[0] > ref:
+        p_es = pd.concat([pd.DataFrame([[0.0] * len(p_es.columns)], index=[ref], columns=p_es.columns), p_es])
+    fig_pe, legend_pe = perf_fig(p_es, {**ES_SHORT, "^IBEX": "IBEX 35"}, "^IBEX", perf_mode_es, is_mobile(), None)
+    st.markdown(legend_pe, unsafe_allow_html=True)
+    st.plotly_chart(fig_pe, config=es_plot_config(is_mobile(), False), key="perf_es")
 
     rel = {x: ret[x] - ibex_ret for x in sectors}
     left, right = st.columns([3, 2], gap="large")
